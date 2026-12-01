@@ -1,21 +1,16 @@
 package dev.aura.launcher
 
-import android.Manifest
 import android.app.WallpaperManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.MediaStore
-import android.provider.Settings
 import android.view.WindowManager
 import android.appwidget.AppWidgetManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
@@ -41,21 +36,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var vm: AuraViewModel
     private lateinit var widgetHost: SafeAppWidgetHost
 
+    // System Photo Picker: the user picks one image and the app receives only that
+    // URI, so no READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE permission is needed.
     private val wallpaperLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == RESULT_OK) {
-            result.data?.data?.let { uri -> applyWallpaper(uri) }
-        }
-    }
-
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) openGallery() }
-
-    private val startupPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ -> requestBatteryOptimizationExemption() }
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> uri?.let { applyWallpaper(it) } }
 
     // Tracks the widget ID allocated for the in-flight picker/configure flow.
     // Read from this field, not result.data — the system picker/configure
@@ -134,8 +119,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-
-        requestStartupPermissions()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -160,46 +143,9 @@ class MainActivity : ComponentActivity() {
         runCatching { widgetHost.stopListening() }
     }
 
-    private fun requestStartupPermissions() {
-        val needed = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED)
-                needed += Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
-                needed += Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (needed.isNotEmpty()) startupPermissionLauncher.launch(needed.toTypedArray())
-        else requestBatteryOptimizationExemption()
-    }
-
-    private fun requestBatteryOptimizationExemption() {
-        val pm = getSystemService(POWER_SERVICE) as PowerManager
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-            runCatching {
-                startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:$packageName")
-                    }
-                )
-            }
-        }
-    }
-
     private fun requestWallpaperFromGallery() {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.READ_MEDIA_IMAGES
-        else
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) openGallery()
-        else permissionLauncher.launch(permission)
-    }
-
-    private fun openGallery() {
         wallpaperLauncher.launch(
-            Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
-                type = "image/*"
-            }
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
     }
 
