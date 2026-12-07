@@ -514,7 +514,11 @@ private fun SettingsGroup(content: @Composable () -> Unit) {
     GlassSurface(
         shape    = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-    ) { content() }
+    ) {
+        // Surface lays out its content in a Box. A Column is required here so
+        // multiple settings rows/dividers stack vertically instead of overlapping.
+        Column { content() }
+    }
 }
 
 @Composable
