@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.service.LockScreenService
 import dev.aura.launcher.ui.theme.GlassSurface
@@ -94,7 +95,7 @@ fun expandNotificationPanel(context: Context) {
 fun executeGestureAction(context: Context, action: String) {
     when (action) {
         "notifications" -> expandNotificationPanel(context)
-        "lock"          -> LockScreenService.lock()
+        "lock"          -> if (BuildConfig.SPECIAL_ACCESS_FEATURES) LockScreenService.lock() else Unit
         "camera"        -> runCatching {
             context.startActivity(
                 Intent(MediaStore.ACTION_IMAGE_CAPTURE)
