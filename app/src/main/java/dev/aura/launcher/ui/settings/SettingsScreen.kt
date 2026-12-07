@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import dev.aura.launcher.service.NotificationDotService
 import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
+import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.theme.AURA_PALETTES
 
 @Composable
@@ -329,7 +330,7 @@ private fun SettingsContent(
                 SettingsRowToggle(
                     icon     = Icons.Default.Notifications,
                     title    = "Notification Dots",
-                    subtitle = "Show indicators on app icons",
+                    subtitle = "Optional: requires Notification Access permission",
                     checked  = settings.notificationDots,
                     onToggle = { onEvent(AuraEvent.SetNotifDots(it)) }
                 )
@@ -494,11 +495,8 @@ private fun SectionHeader(text: String) {
 
 @Composable
 private fun SettingsGroup(content: @Composable () -> Unit) {
-    Card(
+    GlassSurface(
         shape    = RoundedCornerShape(20.dp),
-        colors   = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
     ) { content() }
 }

@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.service.LockScreenService
+import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.navigation.NavigationTab
 import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
@@ -233,12 +234,10 @@ private fun PlacementBanner(appName: String) {
 
 @Composable
 private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick        = onClick,
-        shape          = RoundedCornerShape(50),
-        color          = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
-        tonalElevation = 2.dp,
-        modifier       = modifier.fillMaxWidth().height(52.dp)
+    GlassSurface(
+        onClick  = onClick,
+        shape    = RoundedCornerShape(50),
+        modifier = modifier.fillMaxWidth().height(52.dp)
     ) {
         Row(
             verticalAlignment     = Alignment.CenterVertically,
@@ -292,13 +291,13 @@ private fun ClockBlock() {
         Text(
             text  = timeFmt.format(now),
             style = MaterialTheme.typography.displayLarge.copy(
-                fontWeight = FontWeight.Light, fontSize = 80.sp, color = Color.White
+                fontWeight = FontWeight.Light, fontSize = 80.sp, color = MaterialTheme.colorScheme.onBackground
             )
         )
         Text(
             text  = dateFmt.format(now),
             style = MaterialTheme.typography.titleMedium.copy(
-                color = Color.White.copy(alpha = 0.8f)
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f)
             )
         )
     }
@@ -322,11 +321,9 @@ private fun DockRow(
 ) {
     var dragX by remember { mutableFloatStateOf(0f) }
 
-    Surface(
-        shape          = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color          = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
-        tonalElevation = 4.dp,
-        modifier       = Modifier
+    GlassSurface(
+        shape    = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        modifier = Modifier
             .fillMaxWidth()
             .pointerInput("dock_drag") {
                 detectHorizontalDragGestures(
