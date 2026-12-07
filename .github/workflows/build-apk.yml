@@ -70,7 +70,7 @@ jobs:
       - name: Build Debug APK (signed)
         shell: bash
         run: |
-          ./gradlew assembleDebug --no-daemon \
+          ./gradlew assemblePublicDebug --no-daemon \
             -PversionCode=${{ github.run_number }} \
             -PversionName=1.0.${{ github.run_number }} 2>&1 | tee build.log
 
@@ -88,13 +88,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aura-launcher-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/public/debug/*.apk
           retention-days: 30
 
       - name: Build Release APK (signed)
         if: steps.keystore.outputs.has_keystore == 'true'
         run: |
-          ./gradlew assembleRelease --no-daemon \
+          ./gradlew assemblePublicRelease --no-daemon \
             -PversionCode=${{ github.run_number }} \
             -PversionName=1.0.${{ github.run_number }}
 
@@ -103,7 +103,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aura-launcher-release
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/public/release/*.apk
           retention-days: 30
 
       # ── GitHub Release (push to main only) ───────────────────────────────
