@@ -3,7 +3,7 @@ package dev.aura.launcher.data.model
 data class AuraSettings(
     val gridColumns:      Int     = 4,
     val darkThemeMode:    String  = "system",        // "system" | "light" | "dark"
-    val notificationDots: Boolean = true,
+    val notificationDots: Boolean = false,
     val swipeDownAction:  String  = "notifications",
     val doubleTapAction:  String  = "none",
     val colorTheme:       String  = "dynamic",       // see AuraPaletteEntry.key
