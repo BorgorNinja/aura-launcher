@@ -124,7 +124,7 @@ private fun SettingsContent(
             text  = {
                 Column {
                     Text(
-                        "Version 1.0.0",
+                        "Version ${dev.aura.launcher.BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold
                         )
