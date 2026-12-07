@@ -67,6 +67,7 @@ import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
 import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.theme.AURA_PALETTES
+import dev.aura.launcher.update.AppUpdaterCard
 
 @Composable
 fun SettingsScreen(
@@ -123,7 +124,7 @@ private fun SettingsContent(
             text  = {
                 Column {
                     Text(
-                        "Version 1.0.0",
+                        "Version ${dev.aura.launcher.BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold
                         )
@@ -381,10 +382,13 @@ private fun SettingsContent(
                 SettingsRow(
                     icon     = Icons.Default.Info,
                     title    = "About Aura Launcher",
-                    subtitle = "Version 1.0.0 · by BorgorNinja",
+                    subtitle = "Version ${dev.aura.launcher.BuildConfig.VERSION_NAME} · by BorgorNinja",
                     onClick  = { showAbout = true }
                 )
             }
+
+            Spacer(Modifier.height(12.dp))
+            AppUpdaterCard()
 
             Spacer(Modifier.height(24.dp))
 

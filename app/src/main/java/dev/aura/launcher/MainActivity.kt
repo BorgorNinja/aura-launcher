@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingWidgetId = savedInstanceState?.getInt(STATE_PENDING_WIDGET_ID, -1) ?: -1
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
 
@@ -119,6 +120,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(STATE_PENDING_WIDGET_ID, pendingWidgetId)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -158,16 +164,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchWidgetPicker() {
-        runCatching {
+        try {
             val intent = widgetPickerIntent(widgetHost)
             pendingWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
             widgetPickerLauncher.launch(intent)
+        } catch (error: Exception) {
+            val allocatedId = pendingWidgetId
+            pendingWidgetId = -1
+            if (allocatedId != -1) runCatching { widgetHost.deleteAppWidgetId(allocatedId) }
+            android.util.Log.w("AuraMainActivity", "Could not launch widget picker", error)
         }
     }
 
     private fun isSystemDark(): Boolean {
         val mode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         return mode == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    companion object {
+        private const val STATE_PENDING_WIDGET_ID = "pending_widget_id"
     }
 
     @Deprecated("Suppress system back on launcher root, delegate to dispatcher")
