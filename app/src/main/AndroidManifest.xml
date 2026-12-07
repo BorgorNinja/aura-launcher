@@ -44,6 +44,13 @@
             android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustPan"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode">
+            <!-- Standard launcher entry: makes Aura visible in app drawers and search. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+
+            <!-- Keep the HOME role so Android can offer Aura as the default launcher. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.HOME"/>
