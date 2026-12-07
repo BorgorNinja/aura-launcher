@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main, master, 'performance/**', 'redesign/**']
+    branches: [main, master, 'performance/**', 'redesign/**', 'release/**']
   pull_request:
     branches: [main, master]
   workflow_dispatch:
@@ -118,10 +118,9 @@ jobs:
             **Commit:** ${{ github.sha }}
             **Message:** ${{ github.event.head_commit.message }}
 
-            > ℹ️ When a signed release build is present, both APKs are signed with the same key — install either one and future builds will update over it seamlessly (no uninstall needed). If only the debug APK is attached, the `KEYSTORE_BASE64` secret isn't set yet — see the "Resolve signing keystore" step in this run's log for one-time local setup instructions.
+            > ℹ️ The public release APK excludes Accessibility and Notification Listener services. Install updates over an existing Aura build only when the signing certificate matches.
           files: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/public/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
