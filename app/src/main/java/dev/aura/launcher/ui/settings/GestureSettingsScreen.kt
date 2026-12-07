@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.service.LockScreenService
 import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
@@ -73,7 +74,9 @@ fun GestureSettingsScreen(
     onBack:  () -> Unit
 ) {
     val context     = LocalContext.current
-    val lockEnabled = LockScreenService.isEnabled(context)
+    val lockEnabled = BuildConfig.SPECIAL_ACCESS_FEATURES && LockScreenService.isEnabled(context)
+    val swipeDownOptions = if (BuildConfig.SPECIAL_ACCESS_FEATURES) SWIPE_DOWN_OPTIONS else SWIPE_DOWN_OPTIONS.filterNot { it.value == "lock" }
+    val doubleTapOptions = if (BuildConfig.SPECIAL_ACCESS_FEATURES) DOUBLE_TAP_OPTIONS else DOUBLE_TAP_OPTIONS.filterNot { it.value == "lock" }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -98,7 +101,7 @@ fun GestureSettingsScreen(
             }
 
             // Accessibility banner — only shown when lock service isn't enabled
-            if (!lockEnabled) {
+            if (BuildConfig.SPECIAL_ACCESS_FEATURES && !lockEnabled) {
                 Card(
                     shape    = RoundedCornerShape(16.dp),
                     colors   = CardDefaults.cardColors(
@@ -138,7 +141,7 @@ fun GestureSettingsScreen(
                 title    = "Swipe Down on Home",
                 subtitle = "What happens when you swipe down on the home screen"
             ) {
-                SWIPE_DOWN_OPTIONS.forEach { option ->
+                swipeDownOptions.forEach { option ->
                     GestureOptionRow(
                         option   = option,
                         selected = state.settings.swipeDownAction == option.value,
@@ -155,7 +158,7 @@ fun GestureSettingsScreen(
                 title    = "Double Tap Home Screen",
                 subtitle = "What happens when you double-tap an empty area"
             ) {
-                DOUBLE_TAP_OPTIONS.forEach { option ->
+                doubleTapOptions.forEach { option ->
                     GestureOptionRow(
                         option   = option,
                         selected = state.settings.doubleTapAction == option.value,
