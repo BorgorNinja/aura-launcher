@@ -66,12 +66,12 @@ object GithubUpdater {
             for (index in 0 until assets.length()) {
                 val asset = assets.getJSONObject(index)
                 val name = asset.optString("name")
-                if (name.endsWith(".apk", ignoreCase = true)) {
+                if (name.contains("release", ignoreCase = true) && name.endsWith(".apk", ignoreCase = true)) {
                     apkUrl = asset.optString("browser_download_url")
                     break
                 }
             }
-            val url = apkUrl ?: throw IllegalStateException("No APK is attached to the latest release")
+            val url = apkUrl ?: throw IllegalStateException("No signed release APK is attached. Configure the stable GitHub signing key first.")
             if (compareVersions(tag, currentVersion) <= 0) null
             else Release(tag, url, releaseUrl)
         } finally {
@@ -93,7 +93,8 @@ object GithubUpdater {
             )
         val downloadId = manager.enqueue(request)
         var completedUri: Uri? = null
-        repeat(600) {
+        var attempts = 0
+        while (completedUri == null && attempts < 600) {
             val query = DownloadManager.Query().setFilterById(downloadId)
             manager.query(query)?.use { cursor ->
                 if (cursor.moveToFirst()) {
@@ -102,7 +103,6 @@ object GithubUpdater {
                             completedUri = Uri.parse(
                                 cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
                             )
-                            return@repeat
                         }
                         DownloadManager.STATUS_FAILED -> {
                             val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
@@ -111,7 +111,10 @@ object GithubUpdater {
                     }
                 }
             }
-            if (completedUri == null) delay(500)
+            if (completedUri == null) {
+                attempts++
+                delay(500)
+            }
         }
         val downloaded = completedUri ?: throw IllegalStateException("Download timed out")
         val file = java.io.File(downloaded.path ?: throw IllegalStateException("Invalid downloaded file URI"))
