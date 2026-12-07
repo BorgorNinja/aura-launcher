@@ -400,7 +400,27 @@ private fun SettingsContent(
             }
 
             Spacer(Modifier.height(12.dp))
-            AppUpdaterCard()
+            if (BuildConfig.SPECIAL_ACCESS_FEATURES) {
+                AppUpdaterCard()
+            } else {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text("App Updates", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "In-app APK updates are temporarily disabled in this diagnostic public build. " +
+                                "Download verified releases directly from the Aura Launcher GitHub repository.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(24.dp))
 
