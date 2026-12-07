@@ -31,7 +31,7 @@ class SettingsRepository(private val context: Context) {
         AuraSettings(
             gridColumns      = prefs[KEY_GRID_COLUMNS]      ?: 4,
             darkThemeMode    = prefs[KEY_DARK_THEME_MODE]   ?: "system",
-            notificationDots = prefs[KEY_NOTIFICATION_DOTS] ?: true,
+            notificationDots = prefs[KEY_NOTIFICATION_DOTS] ?: false,
             swipeDownAction  = prefs[KEY_SWIPE_DOWN_ACTION] ?: "notifications",
             doubleTapAction  = prefs[KEY_DOUBLE_TAP_ACTION] ?: "none",
             colorTheme       = prefs[KEY_COLOR_THEME]       ?: "dynamic",
