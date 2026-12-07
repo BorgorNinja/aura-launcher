@@ -109,7 +109,7 @@ fun DrawerScreen(
         }
     }
 
-    val currentLetter by remember {
+    val currentLetter by remember(letters, letterPositions) {
         derivedStateOf {
             val idx = gridState.firstVisibleItemIndex
             letters.lastOrNull { (letterPositions[it] ?: 0) <= idx } ?: letters.firstOrNull()
