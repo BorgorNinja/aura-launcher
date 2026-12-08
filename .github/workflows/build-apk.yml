@@ -121,12 +121,35 @@ jobs:
             -PversionCode=${{ github.run_number }} \
             -PversionName=1.0.${{ github.run_number }}
 
+      - name: Prepare release diagnostic bundle
+        if: steps.keystore.outputs.has_keystore == 'true'
+        shell: bash
+        run: |
+          mkdir -p release-diagnostic-bundle
+          cp app/build/outputs/apk/public/release/*.apk release-diagnostic-bundle/
+          cat > release-diagnostic-bundle/TESTING.txt <<'EOF'
+          Aura Launcher — public diagnostic release
+
+          This build excludes Accessibility and Notification Listener services.
+          The in-app APK updater is disabled and REQUEST_INSTALL_PACKAGES is removed.
+
+          Test checklist:
+          1. Confirm Aura appears in the system app list / app drawer with its icon.
+          2. Open Aura by tapping its icon.
+          3. Navigate Home, Drawer, Widgets, and Settings.
+          4. Open Settings > About Aura Launcher; confirm PUBLIC DIAGNOSTIC BUILD.
+          5. Try setting Aura as the default Home app.
+          6. Run Play Protect and record the exact result.
+
+          If anything fails, report the device model and Android/HyperOS version.
+          EOF
+
       - name: Upload Release APK artifact
         if: steps.keystore.outputs.has_keystore == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: aura-launcher-release
-          path: app/build/outputs/apk/public/release/*.apk
+          name: aura-launcher-public-diagnostic-release
+          path: release-diagnostic-bundle/*
           retention-days: 30
 
       # ── GitHub Release (push to main only) ───────────────────────────────
