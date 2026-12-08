@@ -132,6 +132,28 @@ private fun SettingsContent(
                         )
                     )
                     Spacer(Modifier.height(10.dp))
+                    if (!BuildConfig.SPECIAL_ACCESS_FEATURES) {
+                        Text(
+                            "PUBLIC DIAGNOSTIC BUILD",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = MaterialTheme.colorScheme.tertiary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Updater and special-access services are disabled for this test build.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Test checklist: find Aura in the app drawer, open it from its icon, " +
+                                "try Home / Drawer / Settings, then set Aura as the default Home app.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Text(
                         "Developed by BorgorNinja",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
