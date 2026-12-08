@@ -84,11 +84,34 @@ jobs:
           msg=$(sed -e 's/%/%25/g' -e 's/\r//g' errs.txt | awk '{printf "%s%%0A", $0}')
           echo "::error title=Gradle compile errors::${msg}"
 
+      - name: Prepare diagnostic test bundle
+        shell: bash
+        run: |
+          mkdir -p diagnostic-bundle
+          cp app/build/outputs/apk/public/debug/*.apk diagnostic-bundle/
+          cat > diagnostic-bundle/TESTING.txt <<'EOF'
+          Aura Launcher — public diagnostic build
+
+          This build intentionally excludes Accessibility and Notification Listener services.
+          The in-app APK updater is disabled and REQUEST_INSTALL_PACKAGES is removed.
+
+          Please test:
+          1. Confirm Aura Launcher appears in the system app list / app drawer with its icon.
+          2. Open Aura Launcher by tapping that icon.
+          3. Navigate between Home, Drawer, Widgets, and Settings.
+          4. Open Settings > About Aura Launcher and confirm "PUBLIC DIAGNOSTIC BUILD".
+          5. Try setting Aura Launcher as the default Home app.
+          6. Run Google Play Protect scan and note the exact result.
+
+          Report the device model, Android/HyperOS version, and any exact warning text.
+          EOF
+          cp app/build/outputs/apk/public/release/*.apk diagnostic-bundle/ 2>/dev/null || true
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: aura-launcher-debug
-          path: app/build/outputs/apk/public/debug/*.apk
+          path: diagnostic-bundle/*
           retention-days: 30
 
       - name: Build Release APK (signed)
