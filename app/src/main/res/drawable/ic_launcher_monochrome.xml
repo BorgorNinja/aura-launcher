@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single-color silhouette for themed launcher icons. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M44,20 H64 V28 H72 V36 H80 V76 H72 V84 H36 V76 H28 V36 H36 V28 H44 Z
+                          M44,36 V44 H36 V68 H44 V76 H64 V68 H72 V44 H64 V36 Z"/>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48,44 H60 V52 H64 V68 H56 V60 H48 V68 H40 V52 H48 Z"/>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M20,76 H28 V84 H36 V92 H28 V88 H20 Z
+                          M80,76 H88 V88 H80 V92 H72 V84 H80 Z"/>
+</vector>
