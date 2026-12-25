@@ -2,6 +2,7 @@ package dev.aura.launcher.ui
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -56,6 +57,26 @@ private val SHADE_DISTANCE = 120.dp
 /** Rest positions of the drawer sheet, from top to bottom. */
 enum class SheetValue { Drawer, Home, Shade }
 
+private val SheetSpring = spring<Float>(dampingRatio = 0.96f, stiffness = 540f)
+
+/**
+ * Animates the sheet to [restOffset], then settles on [rest] so that currentValue
+ * changes and the settle listeners fire. Compose 1.7 has no animateTo on
+ * AnchoredDraggableState, so the motion is driven through anchoredDrag.
+ */
+private suspend fun AnchoredDraggableState<SheetValue>.animateSheetTo(rest: SheetValue, restOffset: Float) {
+    val start = offset
+    if (start.isNaN()) {
+        snapTo(rest)
+        return
+    }
+    val animatable = Animatable(start)
+    animatable.animateTo(targetValue = restOffset, animationSpec = SheetSpring) {
+        anchoredDrag { dragTo(animatable.value) }
+    }
+    snapTo(rest)
+}
+
 /**
  * Root of the launcher. Two layers:
  *   Layer 0: a two-page pager, widget shelf | Home. Home recedes while the drawer rises.
@@ -95,6 +116,13 @@ fun MainScreen(
         )
     }
 
+    // Pixel offset of each rest position: Drawer at the top, Home at the bottom of the screen.
+    fun offsetOf(rest: SheetValue): Float = when (rest) {
+        SheetValue.Drawer -> 0f
+        SheetValue.Home   -> screenHeightPx
+        SheetValue.Shade  -> screenHeightPx + shadeDistancePx
+    }
+
     val currentTab      by rememberUpdatedState(state.selectedTab)
     val currentQuery    by rememberUpdatedState(state.searchQuery)
     val swipeDownAction by rememberUpdatedState(state.settings.swipeDownAction)
@@ -127,7 +155,7 @@ fun MainScreen(
                 }
                 SheetValue.Shade -> {
                     executeGestureAction(context, swipeDownAction)
-                    sheet.animateTo(SheetValue.Home)
+                    sheet.animateSheetTo(SheetValue.Home, offsetOf(SheetValue.Home))
                 }
             }
         }
@@ -137,10 +165,10 @@ fun MainScreen(
     LaunchedEffect(state.selectedTab) {
         when (state.selectedTab) {
             NavigationTab.APPS -> if (sheet.currentValue != SheetValue.Drawer) {
-                sheet.animateTo(SheetValue.Drawer)
+                sheet.animateSheetTo(SheetValue.Drawer, offsetOf(SheetValue.Drawer))
             }
             NavigationTab.HOME -> if (sheet.currentValue == SheetValue.Drawer) {
-                sheet.animateTo(SheetValue.Home)
+                sheet.animateSheetTo(SheetValue.Home, offsetOf(SheetValue.Home))
             }
             else -> Unit
         }
@@ -175,13 +203,13 @@ fun MainScreen(
                 }
             }
             if (currentTab == NavigationTab.APPS && currentQuery.isNotBlank()) {
-                sheet.animateTo(SheetValue.Drawer)
+                sheet.animateSheetTo(SheetValue.Drawer, offsetOf(SheetValue.Drawer))
                 onEvent(AuraEvent.ClearSearch)
             } else {
                 onEvent(AuraEvent.SelectTab(NavigationTab.HOME))
             }
         } catch (e: CancellationException) {
-            if (currentTab == NavigationTab.APPS) sheet.animateTo(SheetValue.Drawer)
+            if (currentTab == NavigationTab.APPS) sheet.animateSheetTo(SheetValue.Drawer, offsetOf(SheetValue.Drawer))
         }
     }
 
