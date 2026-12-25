@@ -74,6 +74,49 @@ jobs:
             -PversionCode=${{ github.run_number }} \
             -PversionName=1.0.${{ github.run_number }} 2>&1 | tee build.log
 
+      # Play Protect guard: fail the build if a public APK regains special-access
+      # permissions or the updater / hidden-API code. Checks the merged manifest
+      # (aapt2) and every classes*.dex.
+      - name: Verify public APK has no special-access surface
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/public/debug/*.apk | head -1)
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          PERMS=$("$AAPT2" dump permissions "$APK")
+          echo "$PERMS"
+          # Guard against a silent pass: a permission we know is declared must be found.
+          if ! grep -q "name='android.permission.SET_WALLPAPER'" <<<"$PERMS"; then
+            echo "::error::could not read the permission list from $APK"
+            exit 1
+          fi
+          failed=0
+          for perm in android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES \
+                      android.permission.EXPAND_STATUS_BAR android.permission.QUERY_ALL_PACKAGES \
+                      android.permission.READ_CALENDAR android.permission.PACKAGE_USAGE_STATS \
+                      android.permission.BLUETOOTH_CONNECT; do
+            if grep -q "name='$perm'" <<<"$PERMS"; then
+              echo "::error::public build declares $perm"
+              failed=1
+            fi
+          done
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          banned = [b"Ldev/aura/launcher/update/GithubUpdater;",
+                    b"expandNotificationsPanel",
+                    b"ACTION_MANAGE_UNKNOWN_APP_SOURCES"]
+          hits = []
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for name in z.namelist():
+                  if name.startswith("classes") and name.endswith(".dex"):
+                      data = z.read(name)
+                      hits += [f"{name}: {b.decode()}" for b in banned if b in data]
+          for hit in hits:
+              print(f"::error::public DEX contains {hit}")
+          sys.exit(1 if hits else 0)
+          PY
+          exit $failed
+
       # Job logs are stored on blob storage that some environments can't reach;
       # annotations are served by the plain API, so surface compiler errors there.
       - name: Surface build errors as annotations
