@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.service.NotificationDotService
 import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
@@ -106,10 +107,11 @@ private fun SettingsContent(
     val settings = state.settings
     var showAbout by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    // `connected` flips reactively when access is granted/revoked; isEnabled() covers
-    // the window right after process start before the system has bound the listener.
-    val listenerConnected by NotificationDotService.connected.collectAsState()
-    val notifAccessGranted = listenerConnected || NotificationDotService.isEnabled(context)
+    // Special-access services are only enabled in the optional full build.
+    val notifAccessGranted = if (BuildConfig.SPECIAL_ACCESS_FEATURES) {
+        val listenerConnected by NotificationDotService.connected.collectAsState()
+        listenerConnected || NotificationDotService.isEnabled(context)
+    } else false
 
     // ── About dialog ─────────────────────────────────────────────────────────
     if (showAbout) {
@@ -130,6 +132,28 @@ private fun SettingsContent(
                         )
                     )
                     Spacer(Modifier.height(10.dp))
+                    if (!BuildConfig.SPECIAL_ACCESS_FEATURES) {
+                        Text(
+                            "PUBLIC DIAGNOSTIC BUILD",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = MaterialTheme.colorScheme.tertiary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Updater and special-access services are disabled for this test build.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Test checklist: find Aura in the app drawer, open it from its icon, " +
+                                "try Home / Drawer / Settings, then set Aura as the default Home app.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Text(
                         "Developed by BorgorNinja",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
@@ -328,17 +352,27 @@ private fun SettingsContent(
 
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
 
-                SettingsRowToggle(
-                    icon     = Icons.Default.Notifications,
-                    title    = "Notification Dots",
-                    subtitle = "Optional: requires Notification Access permission",
-                    checked  = settings.notificationDots,
-                    onToggle = { onEvent(AuraEvent.SetNotifDots(it)) }
-                )
+                if (BuildConfig.SPECIAL_ACCESS_FEATURES) {
+                    SettingsRowToggle(
+                        icon     = Icons.Default.Notifications,
+                        title    = "Notification Dots",
+                        subtitle = "Optional: requires Notification Access permission",
+                        checked  = settings.notificationDots,
+                        onToggle = { onEvent(AuraEvent.SetNotifDots(it)) }
+                    )
+                } else {
+                    Text(
+                        "Notification dots are omitted from the public build to keep special-access permissions out of the installable APK.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                    )
+                }
             }
 
             // Notification Access banner — only when dots are on but access isn't granted
-            if (settings.notificationDots && !notifAccessGranted) {
+            if (BuildConfig.SPECIAL_ACCESS_FEATURES && settings.notificationDots && !notifAccessGranted) {
                 Spacer(Modifier.height(8.dp))
                 Card(
                     shape    = RoundedCornerShape(16.dp),
@@ -388,7 +422,27 @@ private fun SettingsContent(
             }
 
             Spacer(Modifier.height(12.dp))
-            AppUpdaterCard()
+            if (BuildConfig.SPECIAL_ACCESS_FEATURES) {
+                AppUpdaterCard()
+            } else {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text("App Updates", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "In-app APK updates are temporarily disabled in this diagnostic public build. " +
+                                "Download verified releases directly from the Aura Launcher GitHub repository.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(24.dp))
 
@@ -502,7 +556,11 @@ private fun SettingsGroup(content: @Composable () -> Unit) {
     GlassSurface(
         shape    = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-    ) { content() }
+    ) {
+        // Surface lays out its content in a Box. A Column is required here so
+        // multiple settings rows/dividers stack vertically instead of overlapping.
+        Column { content() }
+    }
 }
 
 @Composable

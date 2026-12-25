@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.data.model.AuraSettings
 import dev.aura.launcher.data.repository.AppRepository
@@ -121,11 +122,15 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(settings = s) }
         }.launchIn(viewModelScope)
 
-        combine(NotificationDotService.activePackages, settingsRepo.settings) { active, s ->
-            if (s.notificationDots) active else emptySet()
-        }.onEach { pkgs ->
-            _state.update { it.copy(notifiedPackages = pkgs) }
-        }.launchIn(viewModelScope)
+        if (BuildConfig.SPECIAL_ACCESS_FEATURES) {
+            combine(NotificationDotService.activePackages, settingsRepo.settings) { active, s ->
+                if (s.notificationDots) active else emptySet()
+            }.onEach { pkgs ->
+                _state.update { it.copy(notifiedPackages = pkgs) }
+            }.launchIn(viewModelScope)
+        } else {
+            _state.update { it.copy(notifiedPackages = emptySet()) }
+        }
 
         settingsRepo.widgetIds.onEach { ids ->
             _state.update { it.copy(widgetIds = ids) }

@@ -29,6 +29,19 @@ android {
     namespace   = "dev.aura.launcher"
     compileSdk  = 35
 
+    flavorDimensions += "distribution"
+
+    productFlavors {
+        create("public") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SPECIAL_ACCESS_FEATURES", "false")
+        }
+        create("full") {
+            dimension = "distribution"
+            buildConfigField("boolean", "SPECIAL_ACCESS_FEATURES", "true")
+        }
+    }
+
     defaultConfig {
         applicationId         = "dev.aura.launcher"
         minSdk                = 26          // Android 8 — covers 98%+ active devices

@@ -40,18 +40,15 @@
 
         <activity
             android:name=".MainActivity"
+            android:label="@string/app_name"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
             android:exported="true"
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
             android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustPan"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode">
-            <!-- Standard launcher entry: makes Aura visible in app drawers and search. -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
-
             <!-- Keep the HOME role so Android can offer Aura as the default launcher. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -59,6 +56,22 @@
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
+
+        <!-- Dedicated, explicit app-drawer entry. Keeping LAUNCHER separate from
+             the HOME role makes the installed app discoverable by OEM launchers. -->
+        <activity-alias
+            android:name=".LauncherEntry"
+            android:targetActivity=".MainActivity"
+            android:label="@string/app_name"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
 
         <service
             android:name=".service.LockScreenService"
