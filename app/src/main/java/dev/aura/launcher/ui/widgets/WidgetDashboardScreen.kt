@@ -1,6 +1,9 @@
 package dev.aura.launcher.ui.widgets
 
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,19 +12,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,12 +33,14 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +53,8 @@ import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
 import dev.aura.launcher.widget.LocalWidgetHost
 import dev.aura.launcher.widget.SafeAppWidgetHostView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun WidgetDashboardScreen(
@@ -58,7 +64,17 @@ fun WidgetDashboardScreen(
 ) {
     val host    = LocalWidgetHost.current
     val context = LocalContext.current
-    val manager = AppWidgetManager.getInstance(context)
+
+    // Provider info comes from a binder call, so it is read off the main thread.
+    // Composition only reads the finished map, instead of querying on every frame.
+    val infos by produceState<Map<Int, AppWidgetProviderInfo>>(emptyMap(), state.widgetIds) {
+        value = withContext(Dispatchers.IO) {
+            val manager = AppWidgetManager.getInstance(context)
+            state.widgetIds.mapNotNull { id ->
+                runCatching { manager.getAppWidgetInfo(id) }.getOrNull()?.let { id to it }
+            }.toMap()
+        }
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -80,12 +96,12 @@ fun WidgetDashboardScreen(
                     WidgetEmptyState(onAdd = onAddWidget)
                 } else {
                     state.widgetIds.forEach { widgetId ->
-                        val info = runCatching { manager.getAppWidgetInfo(widgetId) }.getOrNull()
+                        val info = infos[widgetId]
                         if (info != null) {
                             HostedWidget(
-                                widgetId  = widgetId,
-                                minHeight = info.minHeight.coerceIn(80, 400),
-                                onRemove  = {
+                                widgetId = widgetId,
+                                info     = info,
+                                onRemove = {
                                     runCatching { host.deleteAppWidgetId(widgetId) }
                                     onEvent(AuraEvent.RemoveWidget(widgetId))
                                 }
@@ -113,13 +129,16 @@ fun WidgetDashboardScreen(
 
 @Composable
 private fun HostedWidget(
-    widgetId:  Int,
-    minHeight: Int,
-    onRemove:  () -> Unit
+    widgetId: Int,
+    info:     AppWidgetProviderInfo,
+    onRemove: () -> Unit
 ) {
-    val host = LocalWidgetHost.current ?: return
-    var createFailed by remember { mutableStateOf(false) }
+    val host    = LocalWidgetHost.current ?: return
+    val context = LocalContext.current
+    var createFailed     by remember { mutableStateOf(false) }
+    var showMenu         by remember { mutableStateOf(false) }
     var showRemoveDialog by remember { mutableStateOf(false) }
+    val minHeight = info.minHeight.coerceIn(80, 400)
 
     if (createFailed) {
         WidgetErrorCard(onRemove = onRemove)
@@ -132,16 +151,17 @@ private fun HostedWidget(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant
             ),
-            modifier = Modifier.fillMaxWidth()
+            // Long-press on the card frame opens the widget menu. Touches inside the
+            // widget belong to the widget itself.
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = {}, onLongClick = { showMenu = true })
         ) {
             AndroidView<android.view.View>(
                 factory = { ctx ->
                     try {
-                        val info = AppWidgetManager.getInstance(ctx).getAppWidgetInfo(widgetId)
-                        // Use SafeAppWidgetHostView — its onCreateView override returns this
-                        // subclass which wraps updateAppWidget() in try-catch, preventing
-                        // RemoteViews inflation crashes (custom views, large bitmaps, etc.)
-                        // from propagating up to kill the launcher Activity.
+                        // SafeAppWidgetHostView wraps updateAppWidget() in try-catch, so
+                        // RemoteViews inflation failures cannot propagate and kill the Activity.
                         (host.createView(ctx, widgetId, info) as SafeAppWidgetHostView).also {
                             it.onError = { createFailed = true }
                         }
@@ -157,20 +177,50 @@ private fun HostedWidget(
             )
         }
 
+        // The same menu, behind a quiet button. Widgets can capture long-presses, so removal
+        // must not depend on that gesture alone.
         IconButton(
-            onClick  = { showRemoveDialog = true },
+            onClick  = { showMenu = true },
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = (-4).dp, y = 4.dp)
-                .size(32.dp)
+                .size(40.dp)
         ) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.errorContainer) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = "Remove widget",
-                    tint     = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(4.dp)
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = "Widget options",
+                tint               = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    if (showMenu) {
+        ModalBottomSheet(onDismissRequest = { showMenu = false }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(
+                    text     = info.loadLabel(context.packageManager)?.toString().orEmpty(),
+                    style    = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showMenu = false; showRemoveDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 16.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        "Remove widget",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
