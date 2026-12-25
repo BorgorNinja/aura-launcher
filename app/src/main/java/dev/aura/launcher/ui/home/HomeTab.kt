@@ -78,6 +78,16 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.abs
 import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.service.LockScreenService
@@ -146,17 +156,11 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             }
     ) {
         Column(
-            modifier            = Modifier.fillMaxSize().statusBarsPadding(),
+            modifier            = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(12.dp))
 
-            if (!inPlacementMode) {
-                SearchPill(
-                    onClick  = { onEvent(AuraEvent.SelectTab(NavigationTab.APPS)) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
 
             Spacer(Modifier.weight(1f))
 
@@ -169,29 +173,32 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
 
             Spacer(Modifier.weight(1f))
 
-            val group = state.settings.activeDockGroup.coerceIn(0, 2)
-            val startIdx = group * 4
-            val visibleSlots = if (state.dockSlots.size >= startIdx + 4) {
-                state.dockSlots.subList(startIdx, startIdx + 4)
-            } else {
-                state.dockSlots.take(4)
-            }
+            val group = state.settings.activeDockGroup.coerceIn(0, DOCK_GROUPS - 1)
 
-            // Hoist PackageManager here — one LocalContext.current lookup for
-            // all dock slots instead of one per OccupiedDockSlot composable.
+            // Hoist PackageManager here: one LocalContext lookup for every dock slot.
             val pm = LocalContext.current.packageManager
             DockRow(
-                slots                 = visibleSlots,
+                slots                 = state.dockSlots,
                 activeGroup           = group,
                 pendingAdd            = state.pendingDockAdd,
                 notifiedPackages      = state.notifiedPackages,
                 pm                    = pm,
                 onLaunch              = { onEvent(AuraEvent.Launch(it)) },
-                onRemoveFromDock      = { slotInGroup -> onEvent(AuraEvent.RemoveFromDock(startIdx + slotInGroup)) },
+                onRemoveFromDock      = { absIndex -> onEvent(AuraEvent.RemoveFromDock(absIndex)) },
                 onSlotTap             = { slotInGroup -> onEvent(AuraEvent.PlaceDockApp(slotInGroup)) },
                 onRotateGroup         = { delta -> onEvent(AuraEvent.RotateDockGroup(delta)) },
                 onLongPressBackground = { onEvent(AuraEvent.PickWallpaper) }
             )
+
+            // Search sits under the dock, within thumb reach.
+            if (!inPlacementMode) {
+                Spacer(Modifier.height(12.dp))
+                SearchPill(
+                    onClick  = { onEvent(AuraEvent.SelectTab(NavigationTab.APPS)) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
         }
 
         if (showHomeMenu) {
@@ -289,7 +296,7 @@ private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text  = "Search apps & web",
+                text  = "Search apps & shortcuts",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -349,36 +356,63 @@ private fun ClockBlock() {
 // ─── Dock row ─────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalFoundationApi::class)
+private const val DOCK_GROUPS = 3
+private const val DOCK_SLOTS_PER_GROUP = 4
+
+/**
+ * Keeps dock drags inside the dock. The dock consumes whatever horizontal movement
+ * its own pager leaves over, so swiping the dock never flips the Home pager. Vertical
+ * movement is passed up, so a swipe up still reaches the drawer.
+ */
+private val DockHorizontalLock = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+        Offset(available.x, 0f)
+}
+
+/**
+ * The dock: a detached glass capsule holding three groups of four slots. Each
+ * group is one page. The pager follows the active group from settings, and a
+ * settled swipe rotates the group.
+ */
 @Composable
 private fun DockRow(
-    slots:                 List<AppInfo?>,
+    slots:                 List<AppInfo?>,   // all 12 slots: three groups of four
     activeGroup:           Int,
     pendingAdd:            AppInfo?,
     notifiedPackages:      Set<String>,
     pm:                    PackageManager,
     onLaunch:              (String) -> Unit,
-    onRemoveFromDock:      (Int) -> Unit,
-    onSlotTap:             (Int) -> Unit,
+    onRemoveFromDock:      (Int) -> Unit,    // absolute slot index
+    onSlotTap:             (Int) -> Unit,    // slot index within the group being placed into
     onRotateGroup:         (Int) -> Unit,
     onLongPressBackground: () -> Unit
 ) {
-    var dragX by remember { mutableFloatStateOf(0f) }
+    val dockPager = rememberPagerState(initialPage = activeGroup.coerceIn(0, DOCK_GROUPS - 1)) { DOCK_GROUPS }
+
+    LaunchedEffect(activeGroup) {
+        if (!dockPager.isScrollInProgress && dockPager.currentPage != activeGroup) {
+            dockPager.animateScrollToPage(activeGroup)
+        }
+    }
+    LaunchedEffect(dockPager) {
+        snapshotFlow { dockPager.settledPage }.collect { page ->
+            if (page != activeGroup) onRotateGroup(page - activeGroup)
+        }
+    }
+
+    // Dots appear only when there is more than one group to move between.
+    val populatedGroups = (0 until DOCK_GROUPS).count { group ->
+        (0 until DOCK_SLOTS_PER_GROUP).any { slot ->
+            slots.getOrNull(group * DOCK_SLOTS_PER_GROUP + slot) != null
+        }
+    }
+    val showDots = populatedGroups > 1 || activeGroup != 0
 
     GlassSurface(
-        shape    = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape    = RoundedCornerShape(28.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput("dock_drag") {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragX = 0f },
-                    onDragEnd   = {
-                        if (dragX < -40f) onRotateGroup(1)
-                        else if (dragX > 40f) onRotateGroup(-1)
-                        dragX = 0f
-                    },
-                    onHorizontalDrag = { _, delta -> dragX += delta }
-                )
-            }
+            .nestedScroll(DockHorizontalLock)
             .combinedClickable(
                 onClick     = {},
                 onLongClick = if (pendingAdd == null) onLongPressBackground else null
@@ -388,55 +422,70 @@ private fun DockRow(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier            = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
-                .padding(bottom = 72.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            // Group dots (3 pages)
-            Row(
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment     = Alignment.CenterVertically,
-                modifier              = Modifier.padding(bottom = 8.dp)
-            ) {
-                for (i in 0 until 3) {
-                    val isCurrent = i == activeGroup
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .size(if (isCurrent) 6.dp else 4.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isCurrent) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            )
-                            .clickable {
-                                val delta = i - activeGroup
-                                if (delta != 0) onRotateGroup(delta)
-                            }
-                    )
+            if (showDots) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment     = Alignment.CenterVertically,
+                    modifier              = Modifier.padding(bottom = 8.dp)
+                ) {
+                    for (i in 0 until DOCK_GROUPS) {
+                        val isCurrent = i == activeGroup
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 3.dp)
+                                .size(if (isCurrent) 6.dp else 4.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isCurrent) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                )
+                                .clickable {
+                                    if (i != activeGroup) onRotateGroup(i - activeGroup)
+                                }
+                        )
+                    }
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment     = Alignment.CenterVertically,
-                modifier              = Modifier.fillMaxWidth()
-            ) {
-                slots.forEachIndexed { index, app ->
-                    if (app != null) {
-                        OccupiedDockSlot(
-                            app              = app,
-                            pm               = pm,
-                            dimmed           = pendingAdd != null,
-                            hasNotification  = app.packageName in notifiedPackages,
-                            onLaunch         = if (pendingAdd == null) { { onLaunch(app.packageName) } } else null,
-                            onRemoveFromDock = { onRemoveFromDock(index) }
-                        )
-                    } else {
-                        VacantDockSlot(
-                            highlighted = pendingAdd != null,
-                            onTap       = if (pendingAdd != null) { { onSlotTap(index) } } else null
-                        )
+            HorizontalPager(
+                state    = dockPager,
+                modifier = Modifier.fillMaxWidth()
+            ) { page ->
+                // Pages further from the centre shrink and fade, so the group in view stands out.
+                val isActive = page == activeGroup
+                Row(
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment     = Alignment.CenterVertically,
+                    modifier              = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val distance = abs(dockPager.getOffsetFractionForPage(page)).coerceIn(0f, 1f)
+                            val scale = 1f - 0.12f * distance
+                            scaleX = scale
+                            scaleY = scale
+                            alpha  = 1f - 0.65f * distance
+                        }
+                ) {
+                    for (slot in 0 until DOCK_SLOTS_PER_GROUP) {
+                        val index = page * DOCK_SLOTS_PER_GROUP + slot
+                        val app   = slots.getOrNull(index)
+                        if (app != null) {
+                            OccupiedDockSlot(
+                                app              = app,
+                                pm               = pm,
+                                dimmed           = pendingAdd != null,
+                                hasNotification  = app.packageName in notifiedPackages,
+                                onLaunch         = if (pendingAdd == null && isActive) { { onLaunch(app.packageName) } } else null,
+                                onRemoveFromDock = { onRemoveFromDock(index) }
+                            )
+                        } else {
+                            VacantDockSlot(
+                                highlighted = pendingAdd != null && isActive,
+                                onTap       = if (pendingAdd != null && isActive) { { onSlotTap(slot) } } else null
+                            )
+                        }
                     }
                 }
             }
@@ -444,9 +493,6 @@ private fun DockRow(
     }
 }
 
-// ─── Occupied dock slot ───────────────────────────────────────────────────────
-
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OccupiedDockSlot(
     app:              AppInfo,
