@@ -112,7 +112,7 @@ jobs:
         with:
           name: aura-launcher-debug
           path: diagnostic-bundle/*
-          retention-days: 30
+          retention-days: 3
 
       - name: Build Release APK (signed)
         if: steps.keystore.outputs.has_keystore == 'true'
@@ -150,7 +150,7 @@ jobs:
         with:
           name: aura-launcher-public-diagnostic-release
           path: release-diagnostic-bundle/*
-          retention-days: 30
+          retention-days: 3
 
       # ── GitHub Release (push to main only) ───────────────────────────────
       - name: Create GitHub Release
