@@ -461,7 +461,7 @@ private fun DockRow(
                     modifier              = Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
-                            val distance = abs(dockPager.getOffsetFractionForPage(page)).coerceIn(0f, 1f)
+                            val distance = abs((page - dockPager.currentPage) - dockPager.currentPageOffsetFraction).coerceIn(0f, 1f)
                             val scale = 1f - 0.12f * distance
                             scaleX = scale
                             scaleY = scale
