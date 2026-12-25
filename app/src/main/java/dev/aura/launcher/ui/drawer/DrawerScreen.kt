@@ -78,7 +78,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun DrawerScreen(
     state:   AuraUiState,
-    onEvent: (AuraEvent) -> Unit
+    onEvent: (AuraEvent) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val pm          = LocalContext.current.packageManager
     val displayList = if (state.isSearching) state.searchResults else state.apps
@@ -116,7 +117,7 @@ fun DrawerScreen(
     }
     val dockFull = state.dockSlots.all { it != null }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Spacer(Modifier.height(8.dp))
 

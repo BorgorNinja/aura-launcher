@@ -73,6 +73,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.graphics.vector.ImageVector
 import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.service.LockScreenService
@@ -124,7 +129,7 @@ fun executeGestureAction(context: Context, action: String) {
 fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
     val context         = LocalContext.current
     val settings        = state.settings
-    var dragY by remember { mutableFloatStateOf(0f) }
+    var showHomeMenu by remember { mutableStateOf(false) }
     val inPlacementMode = state.pendingDockAdd != null
 
     BackHandler(enabled = inPlacementMode) { onEvent(AuraEvent.CancelDockAdd) }
@@ -132,22 +137,11 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput("swipe") {
-                detectVerticalDragGestures(
-                    onDragStart    = { dragY = 0f },
-                    onDragEnd      = {
-                        when {
-                            dragY < -80f -> onEvent(AuraEvent.SelectTab(NavigationTab.APPS))
-                            dragY > 80f  -> executeGestureAction(context, settings.swipeDownAction)
-                        }
-                        dragY = 0f
-                    },
-                    onVerticalDrag = { _, delta -> dragY += delta }
-                )
-            }
             .pointerInput("doubletap") {
+                // Swipes are handled by the shell (MainScreen), so only taps live here.
                 detectTapGestures(
-                    onDoubleTap = { executeGestureAction(context, settings.doubleTapAction) }
+                    onDoubleTap = { executeGestureAction(context, settings.doubleTapAction) },
+                    onLongPress = { if (!inPlacementMode) showHomeMenu = true }
                 )
             }
     ) {
@@ -199,6 +193,48 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
                 onLongPressBackground = { onEvent(AuraEvent.PickWallpaper) }
             )
         }
+
+        if (showHomeMenu) {
+            HomeActionSheet(
+                onDismiss    = { showHomeMenu = false },
+                onWallpaper  = { showHomeMenu = false; onEvent(AuraEvent.PickWallpaper) },
+                onWidgets    = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.WIDGETS)) },
+                onSettings   = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.SETTINGS)) }
+            )
+        }
+    }
+}
+
+/** Opened by a long-press on empty Home. Holds the actions that used to live on the nav bar. */
+@Composable
+private fun HomeActionSheet(
+    onDismiss:   () -> Unit,
+    onWallpaper: () -> Unit,
+    onWidgets:   () -> Unit,
+    onSettings:  () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            SheetRow(Icons.Default.Palette,  "Change wallpaper", onWallpaper)
+            SheetRow(Icons.Default.Widgets,  "Widgets",          onWidgets)
+            SheetRow(Icons.Default.Settings, "Launcher settings", onSettings)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
