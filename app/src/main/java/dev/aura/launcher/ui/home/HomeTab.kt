@@ -1,6 +1,5 @@
 package dev.aura.launcher.ui.home
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -84,12 +83,11 @@ import java.util.Locale
 
 // ─── Gesture action executor ──────────────────────────────────────────────────
 
-@SuppressLint("WrongConstant")
+// Only the full flavor can open the shade, and only through the accessibility
+// service's GLOBAL_ACTION_NOTIFICATIONS. The public build has no public API for
+// it, so it does nothing there (the option is also hidden in gesture settings).
 fun expandNotificationPanel(context: Context) {
-    runCatching {
-        val service = context.getSystemService("statusbar")
-        service?.javaClass?.getMethod("expandNotificationsPanel")?.invoke(service)
-    }
+    if (BuildConfig.SPECIAL_ACCESS_FEATURES) LockScreenService.expandNotifications()
 }
 
 fun executeGestureAction(context: Context, action: String) {

@@ -31,6 +31,10 @@ class LockScreenService : AccessibilityService() {
         fun lock(): Boolean =
             instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) ?: false
 
+        /** Pulls down the notification shade. False if the service isn't enabled. */
+        fun expandNotifications(): Boolean =
+            instance?.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) ?: false
+
         fun isEnabled(context: Context): Boolean {
             val flat = Settings.Secure.getString(
                 context.contentResolver,

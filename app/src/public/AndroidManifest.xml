@@ -11,15 +11,6 @@
             android:name=".service.NotificationDotService"
             tools:node="remove" />
     </application>
-    <!-- Diagnostic public APK: no in-app APK installation capability. -->
-    <uses-permission
-        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
-        tools:node="remove" />
-
-    <!-- The public build does not need the updater's FileProvider. -->
-    <application>
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            tools:node="remove" />
-    </application>
+    <!-- Public builds never declare INTERNET, REQUEST_INSTALL_PACKAGES or a
+         FileProvider: the in-app updater lives only in src/full. -->
 </manifest>
