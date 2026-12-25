@@ -7,9 +7,9 @@ import androidx.room.RoomDatabase
 import dev.aura.launcher.data.model.AppInfo
 
 @Database(
-    entities  = [AppInfo::class],
-    version   = 1,
-    exportSchema = false          // Schema written to app/schemas/ for git tracking.
+    entities     = [AppInfo::class],
+    version      = 1,
+    exportSchema = true   // Schema JSON is written to app/schemas/ and committed to git.
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -25,7 +25,9 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "aura_index.db"
                 )
-                    .fallbackToDestructiveMigration()   // Index is rebuildable — no user data lost.
+                    // No fallbackToDestructiveMigration(): it would silently wipe launchCount
+                    // and lastLaunchMs, which are the frecency data. Any future schema change
+                    // needs an explicit Migration(from, to) added here.
                     .build()
                     .also { INSTANCE = it }
             }

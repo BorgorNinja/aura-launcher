@@ -5,11 +5,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import dev.aura.launcher.data.cache.AppIndexCache
 import dev.aura.launcher.receiver.PackageChangeReceiver
+import dev.aura.launcher.util.IconCache
 
 class AuraApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+
+        IconCache.configure(resources.displayMetrics.density)
 
         // Warm the Room index on startup so the drawer is populated immediately.
         AppIndexCache.warmAsync(this)

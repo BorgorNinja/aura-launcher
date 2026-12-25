@@ -21,8 +21,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.flatMapLatest
+import dev.aura.launcher.search.AppSearch
+import dev.aura.launcher.search.Calculator
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -40,6 +40,8 @@ data class AuraUiState(
     val pendingDockAdd: AppInfo?         = null,
     val searchQuery:    String           = "",
     val searchResults:  List<AppInfo>    = emptyList(),
+    // Set when the query is arithmetic, e.g. "18% * 240" -> "43.2".
+    val calculatorAnswer: String?        = null,
     val isSearching:    Boolean          = false,
     val settings:       AuraSettings     = AuraSettings(),
     val widgetIds:      List<Int>        = emptyList(),
@@ -100,11 +102,16 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
     private val _sideEffects = MutableSharedFlow<SideEffect>(extraBufferCapacity = 1)
     val sideEffects: SharedFlow<SideEffect> = _sideEffects.asSharedFlow()
 
-    private val _query = MutableStateFlow("")
-
     init {
         appRepo.allApps.onEach { list ->
-            _state.update { it.copy(apps = list) }
+            _state.update { s ->
+                val next = s.copy(apps = list)
+                if (next.isSearching) {
+                    next.copy(searchResults = AppSearch.rank(next.searchQuery, list, System.currentTimeMillis()))
+                } else {
+                    next
+                }
+            }
             viewModelScope.launch(Dispatchers.IO) {
                 IconCache.preload(list.map { it.packageName }, pm)
             }
@@ -136,10 +143,26 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(widgetIds = ids) }
         }.launchIn(viewModelScope)
 
-        viewModelScope.launch {
-            _query.debounce(120)
-                .flatMapLatest { q -> flow { emit(if (q.isBlank()) emptyList() else appRepo.search(q)) } }
-                .collect { results -> _state.update { it.copy(searchResults = results) } }
+    }
+
+    /**
+     * Updates the query and its results together. Ranking runs here, on the main
+     * thread, against the in-memory app list. It is fast enough that a debounce
+     * would only add lag.
+     */
+    private fun updateSearch(query: String) {
+        _state.update { s ->
+            if (query.isBlank()) {
+                s.copy(searchQuery = query, isSearching = false,
+                       searchResults = emptyList(), calculatorAnswer = null)
+            } else {
+                s.copy(
+                    searchQuery = query,
+                    isSearching = true,
+                    searchResults = AppSearch.rank(query, s.apps, System.currentTimeMillis()),
+                    calculatorAnswer = Calculator.evaluate(query)?.let { Calculator.format(it) }
+                )
+            }
         }
     }
 
@@ -147,23 +170,17 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
         when (event) {
             is AuraEvent.SelectTab          -> {
                 if (event.tab == NavigationTab.HOME) {
-                    _query.value = ""
                     _state.update {
                         it.copy(selectedTab = event.tab, searchQuery = "",
-                                isSearching = false, searchResults = emptyList())
+                                isSearching = false, searchResults = emptyList(),
+                                calculatorAnswer = null)
                     }
                 } else {
                     _state.update { it.copy(selectedTab = event.tab) }
                 }
             }
-            is AuraEvent.Search             -> {
-                _query.value = event.query
-                _state.update { it.copy(searchQuery = event.query, isSearching = event.query.isNotBlank()) }
-            }
-            AuraEvent.ClearSearch           -> {
-                _query.value = ""
-                _state.update { it.copy(searchQuery = "", isSearching = false, searchResults = emptyList()) }
-            }
+            is AuraEvent.Search             -> updateSearch(event.query)
+            AuraEvent.ClearSearch           -> updateSearch("")
             is AuraEvent.Launch             -> viewModelScope.launch { appRepo.launch(getApplication(), event.packageName) }
             is AuraEvent.Uninstall          -> viewModelScope.launch { appRepo.uninstall(getApplication(), event.packageName) }
             is AuraEvent.ShowAppInfo        -> viewModelScope.launch { appRepo.openAppInfo(getApplication(), event.packageName) }

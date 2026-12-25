@@ -12,21 +12,31 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * Process-scoped icon cache with a fixed memory budget and bounded background
- * loading. Icons are rasterized directly at their display resolution to avoid
- * allocating large intermediate bitmaps for unusually large source drawables.
+ * loading. Icons are rasterized at a size derived from screen density (56 dp,
+ * clamped to 128–224 px), so they stay sharp on xxhdpi and xxxhdpi screens.
+ * Call [configure] once at startup, before any icon is loaded.
  */
 object IconCache {
 
-    private const val TARGET_PX = 108
-    private val BYTES_PER_ICON = TARGET_PX * TARGET_PX * 4
-    private const val MAX_BYTES = 20 * 1024 * 1024
+    private const val MIN_PX = 128
+    private const val MAX_PX = 224
+    private const val MAX_BYTES = 32 * 1024 * 1024
     private const val PRELOAD_CONCURRENCY = 4
 
+    @Volatile private var targetPx = MIN_PX
+
     private val cache = object : LruCache<String, ImageBitmap>(MAX_BYTES) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = BYTES_PER_ICON
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            value.width * value.height * 4
+    }
+
+    /** Sets the icon size from screen density. Call once from Application.onCreate. */
+    fun configure(density: Float) {
+        targetPx = (56f * density).roundToInt().coerceIn(MIN_PX, MAX_PX)
     }
 
     fun getSync(packageName: String): ImageBitmap? = cache.get(packageName)
@@ -71,9 +81,10 @@ object IconCache {
      * megabytes per icon when a provider exposes a very large intrinsic size.
      */
     private fun Drawable.toTargetBitmap(): ImageBitmap {
-        val bitmap = Bitmap.createBitmap(TARGET_PX, TARGET_PX, Bitmap.Config.ARGB_8888)
+        val px = targetPx
+        val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         try {
-            setBounds(0, 0, TARGET_PX, TARGET_PX)
+            setBounds(0, 0, px, px)
             draw(Canvas(bitmap))
             val hardware = runCatching {
                 bitmap.copy(Bitmap.Config.HARDWARE, false)

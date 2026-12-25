@@ -1,12 +1,7 @@
 package dev.aura.launcher.ui.drawer
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import dev.aura.launcher.ui.animation.LauncherAnimations
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -166,6 +161,19 @@ fun DrawerScreen(
                     modifier              = Modifier.fillMaxSize()
                 ) {
                     if (state.isSearching) {
+                        state.calculatorAnswer?.let { answer ->
+                            item(
+                                key         = "calculator",
+                                span        = { GridItemSpan(maxLineSpan) },
+                                contentType = "calculator"
+                            ) {
+                                Text(
+                                    text     = "= $answer",
+                                    style    = MaterialTheme.typography.headlineSmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
                         items(
                             items       = displayList,
                             key         = { it.packageName },
@@ -187,7 +195,8 @@ fun DrawerScreen(
                         grouped.forEach { (letter, apps) ->
                             item(
                                 key  = "header_$letter",
-                                span = { GridItemSpan(maxLineSpan) }
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "header"
                             ) {
                                 Text(
                                     text     = letter.toString(),
@@ -333,23 +342,14 @@ fun AppGridItem(
                         modifier           = Modifier.size(52.dp)
                     )
                 } else {
-                    // Animated shimmer placeholder while the icon loads.
-                    val shimmerTransition = rememberInfiniteTransition(label = "shimmer")
-                    val shimmerAlpha by shimmerTransition.animateFloat(
-                        initialValue  = 0.25f,
-                        targetValue   = 0.55f,
-                        animationSpec = infiniteRepeatable(
-                            animation  = tween(700, easing = LinearEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "shimmer_alpha"
-                    )
+                    // Static placeholder while the icon loads. A per-tile infinite animation
+                    // ran on every visible item, which costs frames at 120Hz.
                     Box(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = shimmerAlpha)
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                             )
                     )
                 }

@@ -236,6 +236,8 @@ private fun SettingsContent(
             Spacer(Modifier.height(24.dp))
 
             // ── APPEARANCE ────────────────────────────────────────────────────
+            DefaultLauncherCard()
+            Spacer(Modifier.height(8.dp))
             SectionHeader("APPEARANCE")
 
             SettingsGroup {

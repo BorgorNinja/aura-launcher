@@ -155,6 +155,12 @@ android {
     }
 }
 
+// ─── Room (KSP) ───────────────────────────────────────────────────────────────
+// The KSP processor does not read javaCompileOptions, so pass the schema directory here.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 // ─── Dependencies ─────────────────────────────────────────────────────────────
 dependencies {
     implementation(platform(libs.compose.bom))

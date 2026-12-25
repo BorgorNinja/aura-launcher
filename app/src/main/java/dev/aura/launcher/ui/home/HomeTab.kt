@@ -1,5 +1,7 @@
 package dev.aura.launcher.ui.home
 
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -50,7 +52,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,7 +80,6 @@ import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.navigation.NavigationTab
 import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -261,42 +264,47 @@ private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
 // ─── Clock ────────────────────────────────────────────────────────────────────
 
 /**
- * Live clock that updates every second.
- *
- * The `time` and `date` formatters are created once and reused — SimpleDateFormat
- * construction is non-trivial (locale data lookup). The `LaunchedEffect(Unit)`
- * coroutine runs for the lifetime of this composable; `delay(1_000)` yields the
- * thread rather than spinning. Only `ClockBlock` recomposes each tick — the rest
- * of HomeTab is unaffected because the mutableStateOf is scoped here.
+ * Live clock. It redraws on the system's minute tick and on time or timezone
+ * changes, so there is no 1-second polling loop. Formatters are created once per
+ * composition, because building locale data on every update is expensive.
  */
 @Composable
 private fun ClockBlock() {
+    val context = LocalContext.current
     var now by remember { mutableStateOf(Date()) }
 
-    // Tick every second. LaunchedEffect(Unit) means this runs once and lives
-    // as long as ClockBlock is in the composition.
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000L)
-            now = Date()
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                now = Date()
+            }
         }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
     }
 
-    // Formatters are heavy; create once and reuse on each tick.
-    val timeFmt = remember { SimpleDateFormat("HH:mm",       Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateFmt = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
+    val labelShadow = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 4f)
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text  = timeFmt.format(now),
             style = MaterialTheme.typography.displayLarge.copy(
-                fontWeight = FontWeight.Light, fontSize = 80.sp, color = MaterialTheme.colorScheme.onBackground
+                fontWeight = FontWeight.Light, fontSize = 80.sp,
+                color = MaterialTheme.colorScheme.onBackground, shadow = labelShadow
             )
         )
         Text(
             text  = dateFmt.format(now),
             style = MaterialTheme.typography.titleMedium.copy(
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f)
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
+                shadow = labelShadow
             )
         )
     }
@@ -458,7 +466,8 @@ private fun OccupiedDockSlot(
             Spacer(Modifier.height(4.dp))
             Text(
                 text      = app.label,
-                style     = MaterialTheme.typography.labelSmall.copy(color = Color.White),
+                style     = MaterialTheme.typography.labelSmall.copy(color = Color.White,
+                        shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)),
                 maxLines  = 1,
                 overflow  = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center

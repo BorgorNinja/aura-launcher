@@ -14,18 +14,6 @@ interface AppDao {
     @Query("SELECT * FROM app_index ORDER BY label ASC")
     fun observeAll(): Flow<List<AppInfo>>
 
-    @Query("""
-        SELECT * FROM app_index
-        WHERE label LIKE :prefix || '%'
-           OR label LIKE '%' || :query || '%'
-        ORDER BY
-            CASE WHEN label LIKE :prefix || '%' THEN 0 ELSE 1 END,
-            launchCount DESC,
-            label ASC
-        LIMIT 30
-    """)
-    suspend fun search(query: String, prefix: String = query): List<AppInfo>
-
     @Query("SELECT * FROM app_index WHERE category = :cat ORDER BY launchCount DESC")
     fun byCategory(cat: Int): Flow<List<AppInfo>>
 
