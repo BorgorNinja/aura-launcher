@@ -42,6 +42,8 @@ import dev.aura.launcher.ui.settings.SettingsScreen
 import dev.aura.launcher.ui.widgets.WidgetDashboardScreen
 import dev.aura.launcher.widget.LocalWidgetHost
 import dev.aura.launcher.widget.SafeAppWidgetHost
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Pager pages: the widget shelf sits to the left of Home. */
@@ -68,8 +70,16 @@ private suspend fun AnchoredDraggableState<SheetValue>.animateSheetTo(rest: Shee
     val start = offset
     if (start.isNaN()) return  // anchors are not measured yet; the first layout will settle them
     val animatable = Animatable(start)
-    animatable.animateTo(targetValue = restOffset, animationSpec = SheetSpring) {
-        anchoredDrag { dragTo(animatable.value) }
+    coroutineScope {
+        // Forward each animated frame into the anchored drag. The animation's own block is
+        // not a suspend context, so the drag runs in a sibling coroutine.
+        val follower = launch {
+            snapshotFlow { animatable.value }.collect { frame ->
+                anchoredDrag { dragTo(frame) }
+            }
+        }
+        animatable.animateTo(targetValue = restOffset, animationSpec = SheetSpring)
+        follower.cancel()
     }
     // The offset now sits on the rest anchor, so settle commits to it and updates currentValue.
     settle(0f)
