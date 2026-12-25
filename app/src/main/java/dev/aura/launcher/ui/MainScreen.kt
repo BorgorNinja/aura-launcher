@@ -1,12 +1,15 @@
 package dev.aura.launcher.ui
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
@@ -17,16 +20,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import dev.aura.launcher.ui.drawer.DrawerScreen
 import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
@@ -37,29 +41,28 @@ import dev.aura.launcher.ui.settings.SettingsScreen
 import dev.aura.launcher.ui.widgets.WidgetDashboardScreen
 import dev.aura.launcher.widget.LocalWidgetHost
 import dev.aura.launcher.widget.SafeAppWidgetHost
-import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Pager pages: the widget shelf sits to the left of Home. */
 private const val SHELF_PAGE = 0
 private const val HOME_PAGE  = 1
 
-/** Vertical travel, in px, that counts as a deliberate swipe down on Home. */
-private const val SWIPE_DOWN_PX = 80f
-
-/** Progress past which a released drag settles open. */
-private const val OPEN_THRESHOLD = 0.5f
-
 /** How far Home shrinks while the drawer is up (0 = no change). */
 private const val HOME_RECEDE = 0.07f
 
-private val DrawerSpring = spring<Float>(dampingRatio = 0.96f, stiffness = 540f)
+/** Distance below Home at which a pull becomes the swipe-down (notification) action. */
+private val SHADE_DISTANCE = 120.dp
+
+/** Rest positions of the drawer sheet, from top to bottom. */
+enum class SheetValue { Drawer, Home, Shade }
 
 /**
- * Root of the launcher. The spatial model is two layers:
+ * Root of the launcher. Two layers:
  *   Layer 0: a two-page pager, widget shelf | Home. Home recedes while the drawer rises.
- *   Layer 1: the app drawer, a sheet that rises from the bottom. Swipe up on Home
- *            drags it with the finger; a release past halfway settles it open.
- * Settings is a full-screen overlay. The bottom navigation bar is gone.
+ *   Layer 1: the app drawer, a sheet on an AnchoredDraggableState. Drag up from Home to
+ *            open it; release past halfway to settle open. Drag down on it to close.
+ * Pulling down from Home settles on the Shade anchor, which runs the swipe-down action
+ * and springs back. Settings is a full-screen overlay.
  */
 @Composable
 fun MainScreen(
@@ -69,30 +72,78 @@ fun MainScreen(
     onAddWidget: () -> Unit
 ) {
     val context    = LocalContext.current
-    val scope      = rememberCoroutineScope()
+    val density    = LocalDensity.current
     val pagerState = rememberPagerState(initialPage = HOME_PAGE) { 2 }
 
     val drawerOpen   = state.selectedTab == NavigationTab.APPS
     val settingsOpen = state.selectedTab == NavigationTab.SETTINGS
 
-    // 0 = Home in view, 1 = drawer fully risen. Every layer's motion reads this.
-    val drawerProgress = remember { Animatable(0f) }
     var screenHeightPx by remember { mutableFloatStateOf(1f) }
+    val shadeDistancePx = with(density) { SHADE_DISTANCE.toPx() }
 
-    // Compose the drawer only while it is (or is about to be) on screen.
-    val drawerVisible by remember(drawerOpen) {
-        derivedStateOf { drawerOpen || drawerProgress.value > 0f }
+    // Only Home at rest may reach Shade. Without this check, closing the drawer by
+    // dragging far down would also fire the notification action.
+    val homeAtRest = remember { mutableStateOf(true) }
+    val sheet = remember(density) {
+        AnchoredDraggableState(
+            initialValue        = SheetValue.Home,
+            positionalThreshold = { distance: Float -> distance * 0.5f },
+            velocityThreshold   = { with(density) { 125.dp.toPx() } },
+            snapAnimationSpec   = spring<Float>(dampingRatio = 0.96f, stiffness = 540f),
+            decayAnimationSpec  = exponentialDecay<Float>(),
+            confirmValueChange  = { target -> target != SheetValue.Shade || homeAtRest.value }
+        )
     }
 
-    // Read by the gesture handler without restarting it on every change.
-    val currentDrawerOpen by rememberUpdatedState(drawerOpen)
-    val onHomePage by rememberUpdatedState(pagerState.currentPage == HOME_PAGE && !settingsOpen)
+    val currentTab      by rememberUpdatedState(state.selectedTab)
+    val currentQuery    by rememberUpdatedState(state.searchQuery)
     val swipeDownAction by rememberUpdatedState(state.settings.swipeDownAction)
-    val currentOnEvent by rememberUpdatedState(onEvent)
 
-    // Opening or closing the drawer by any route (tap, back, dock add) animates it.
-    LaunchedEffect(drawerOpen) {
-        drawerProgress.animateTo(if (drawerOpen) 1f else 0f, animationSpec = DrawerSpring)
+    // Fractional drawer position: 1 = drawer fully up, 0 = Home. Guards against the
+    // offset not being measured yet (NaN) on the first frame.
+    fun drawerProgress(): Float {
+        val offset = sheet.offset
+        return if (offset.isNaN() || screenHeightPx <= 1f) 0f
+        else (1f - offset / screenHeightPx).coerceIn(0f, 1f)
+    }
+
+    val drawerVisible by remember(drawerOpen) {
+        derivedStateOf { drawerOpen || (!sheet.offset.isNaN() && sheet.offset < screenHeightPx - 1f) }
+    }
+
+    LaunchedEffect(sheet) {
+        snapshotFlow { sheet.currentValue == SheetValue.Home }.collect { homeAtRest.value = it }
+    }
+
+    // A settled position becomes a tab change, and Shade runs the swipe-down action.
+    LaunchedEffect(sheet) {
+        snapshotFlow { sheet.currentValue }.collect { value ->
+            when (value) {
+                SheetValue.Drawer -> if (currentTab != NavigationTab.APPS) {
+                    onEvent(AuraEvent.SelectTab(NavigationTab.APPS))
+                }
+                SheetValue.Home -> if (currentTab == NavigationTab.APPS) {
+                    onEvent(AuraEvent.SelectTab(NavigationTab.HOME))
+                }
+                SheetValue.Shade -> {
+                    executeGestureAction(context, swipeDownAction)
+                    sheet.animateTo(SheetValue.Home)
+                }
+            }
+        }
+    }
+
+    // Any route (tab tap, back, dock add) that changes the tab animates the sheet to match.
+    LaunchedEffect(state.selectedTab) {
+        when (state.selectedTab) {
+            NavigationTab.APPS -> if (sheet.currentValue != SheetValue.Drawer) {
+                sheet.animateTo(SheetValue.Drawer)
+            }
+            NavigationTab.HOME -> if (sheet.currentValue == SheetValue.Drawer) {
+                sheet.animateTo(SheetValue.Home)
+            }
+            else -> Unit
+        }
     }
 
     // Keep the pager in step with tab changes that come from elsewhere.
@@ -114,77 +165,57 @@ fun MainScreen(
         }
     }
 
-    // Back returns to Home. In the drawer, it clears an active search first.
-    BackHandler(enabled = state.selectedTab != NavigationTab.HOME) {
-        if (state.selectedTab == NavigationTab.APPS && state.searchQuery.isNotBlank()) {
-            onEvent(AuraEvent.ClearSearch)
-        } else {
-            onEvent(AuraEvent.SelectTab(NavigationTab.HOME))
-        }
-    }
-
-    // One vertical handler for the whole screen: drag the drawer up or down, or
-    // trigger the swipe-down action from Home. Horizontal drags stay with the pager.
-    val gestures = Modifier.pointerInput(Unit) {
-        var total = 0f
-        var homeAtStart = false
-        var startedOpen = false
-        var canDrag = false
-        detectVerticalDragGestures(
-            onDragStart = {
-                total = 0f
-                homeAtStart = onHomePage
-                startedOpen = currentDrawerOpen
-                canDrag = startedOpen || homeAtStart
-            },
-            onVerticalDrag = { change, amount ->
-                total += amount
-                if (canDrag) {
-                    change.consume()
-                    val next = (drawerProgress.value - amount / screenHeightPx).coerceIn(0f, 1f)
-                    scope.launch { drawerProgress.snapTo(next) }
-                }
-            },
-            onDragEnd = {
-                if (canDrag) {
-                    val open = drawerProgress.value > OPEN_THRESHOLD
-                    scope.launch { drawerProgress.animateTo(if (open) 1f else 0f, DrawerSpring) }
-                    if (open != startedOpen) {
-                        currentOnEvent(
-                            AuraEvent.SelectTab(if (open) NavigationTab.APPS else NavigationTab.HOME)
-                        )
-                    }
-                } else if (homeAtStart && total > SWIPE_DOWN_PX) {
-                    executeGestureAction(context, swipeDownAction)
-                }
-            },
-            onDragCancel = {
-                if (canDrag) {
-                    val target = if (startedOpen) 1f else 0f
-                    scope.launch { drawerProgress.animateTo(target, DrawerSpring) }
+    // Predictive back: while the gesture is in progress, the drawer follows it down.
+    // Committing closes the drawer (or clears its search first). Cancelling springs it back.
+    PredictiveBackHandler(enabled = state.selectedTab != NavigationTab.HOME) { progress ->
+        try {
+            progress.collect { event ->
+                if (currentTab == NavigationTab.APPS && currentQuery.isBlank()) {
+                    sheet.anchoredDrag { dragTo(screenHeightPx * event.progress) }
                 }
             }
-        )
+            if (currentTab == NavigationTab.APPS && currentQuery.isNotBlank()) {
+                sheet.animateTo(SheetValue.Drawer)
+                onEvent(AuraEvent.ClearSearch)
+            } else {
+                onEvent(AuraEvent.SelectTab(NavigationTab.HOME))
+            }
+        } catch (e: CancellationException) {
+            if (currentTab == NavigationTab.APPS) sheet.animateTo(SheetValue.Drawer)
+        }
     }
 
     CompositionLocalProvider(LocalWidgetHost provides widgetHost) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { screenHeightPx = it.height.coerceAtLeast(1).toFloat() }
-                .then(gestures)
+                .onSizeChanged { size ->
+                    screenHeightPx = size.height.coerceAtLeast(1).toFloat()
+                    sheet.updateAnchors(
+                        DraggableAnchors {
+                            SheetValue.Drawer at 0f
+                            SheetValue.Home at screenHeightPx
+                            SheetValue.Shade at screenHeightPx + shadeDistancePx
+                        }
+                    )
+                }
+                .anchoredDraggable(
+                    state       = sheet,
+                    orientation = Orientation.Vertical,
+                    enabled     = !settingsOpen
+                )
         ) {
-            // Layer 0: widget shelf and Home.
+            // Layer 0: widget shelf and Home. Home recedes as the drawer rises.
             HorizontalPager(
                 state    = pagerState,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val p = drawerProgress.value
+                        val p = drawerProgress()
                         val scale = 1f - HOME_RECEDE * p
                         scaleX = scale
                         scaleY = scale
-                        alpha = 1f - 0.4f * p
+                        alpha  = 1f - 0.4f * p
                     }
             ) { page ->
                 when (page) {
@@ -193,18 +224,20 @@ fun MainScreen(
                 }
             }
 
-            // Layer 1: the app drawer rises from the bottom.
+            // Layer 1: the app drawer. Its offset is the sheet's anchored position.
             if (drawerVisible) {
                 DrawerScreen(
                     state    = state,
                     onEvent  = onEvent,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { translationY = (1f - drawerProgress.value) * screenHeightPx }
+                        .graphicsLayer {
+                            val offset = sheet.offset
+                            translationY = if (offset.isNaN()) screenHeightPx else offset
+                        }
                 )
             }
 
-            // Settings overlays everything.
             AnimatedVisibility(
                 visible  = settingsOpen,
                 modifier = Modifier.fillMaxSize(),

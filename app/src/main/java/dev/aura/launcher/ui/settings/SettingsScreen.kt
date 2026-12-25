@@ -472,7 +472,7 @@ private fun SettingsContent(
 // ── Color theme picker ────────────────────────────────────────────────────────
 
 @Composable
-private fun ColorThemePicker(
+internal fun ColorThemePicker(
     currentTheme:  String,
     onSelectTheme: (String) -> Unit
 ) {

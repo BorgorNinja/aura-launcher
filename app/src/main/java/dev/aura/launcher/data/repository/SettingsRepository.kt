@@ -9,6 +9,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import dev.aura.launcher.data.model.AuraSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import dev.aura.launcher.data.model.HomeCell
+import dev.aura.launcher.data.model.HomeGridCodec
 
 private val Context.dataStore by preferencesDataStore("aura_settings")
 
@@ -25,6 +27,7 @@ class SettingsRepository(private val context: Context) {
         val KEY_DOCK_GROUP        = intPreferencesKey("dock_group")
         // 12 slots: 3 groups × 4 slots, pipe-separated; empty string = vacant
         val KEY_DOCK_SLOTS        = stringPreferencesKey("dock_slots")
+        val KEY_HOME_GRID         = stringPreferencesKey("home_grid")
     }
 
     val settings: Flow<AuraSettings> = context.dataStore.data.map { prefs ->
@@ -65,6 +68,14 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSwipeDownAction(action: String)  = context.dataStore.edit { it[KEY_SWIPE_DOWN_ACTION] = action }
     suspend fun setDoubleTapAction(action: String)  = context.dataStore.edit { it[KEY_DOUBLE_TAP_ACTION] = action }
     suspend fun setColorTheme(theme: String)        = context.dataStore.edit { it[KEY_COLOR_THEME]       = theme }
+    val homeCells: Flow<List<HomeCell?>> = context.dataStore.data.map { prefs ->
+        HomeGridCodec.decode(prefs[KEY_HOME_GRID] ?: "")
+    }
+
+    suspend fun setHomeCells(cells: List<HomeCell?>) = context.dataStore.edit {
+        it[KEY_HOME_GRID] = HomeGridCodec.encode(cells)
+    }
+
     suspend fun setDockGroup(group: Int)            = context.dataStore.edit { it[KEY_DOCK_GROUP]        = group.coerceIn(0, 2) }
 
     suspend fun setDockSlot(absIndex: Int, packageName: String?) {

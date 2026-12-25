@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.aura.launcher.data.model.HomeCell
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
@@ -47,7 +48,11 @@ data class AuraUiState(
     val widgetIds:      List<Int>        = emptyList(),
     // Packages with an active notification; already empty when the
     // notificationDots setting is off, so the UI needs no extra gating.
-    val notifiedPackages: Set<String>    = emptySet()
+    val notifiedPackages: Set<String>    = emptySet(),
+    // Home workspace: 4 columns x 5 rows. null = empty cell.
+    val homeCells:       List<HomeCell?> = List(HomeCell.CELLS) { null },
+    val pendingHomeAdd:  AppInfo?        = null,
+    val movingHomeIndex: Int?            = null
 )
 
 // ─── Side effects ─────────────────────────────────────────────────────────────
@@ -85,6 +90,13 @@ sealed interface AuraEvent {
     data object ClearSearch                             : AuraEvent
     data object PickWallpaper                           : AuraEvent
     data object PickWidget                              : AuraEvent
+    // Home workspace
+    data class StartHomeAdd(val app: AppInfo)                              : AuraEvent
+    data class TapHomeCell(val index: Int)                                 : AuraEvent
+    data class BeginMoveHome(val index: Int)                               : AuraEvent
+    data class RemoveHomeCell(val index: Int)                              : AuraEvent
+    data class RemoveFromFolder(val index: Int, val packageName: String)   : AuraEvent
+    data object CancelHomeEdit                                             : AuraEvent
 }
 
 // ─── ViewModel ────────────────────────────────────────────────────────────────
@@ -139,10 +151,56 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(notifiedPackages = emptySet()) }
         }
 
+        settingsRepo.homeCells.onEach { cells ->
+            _state.update { it.copy(homeCells = cells) }
+        }.launchIn(viewModelScope)
+
         settingsRepo.widgetIds.onEach { ids ->
             _state.update { it.copy(widgetIds = ids) }
         }.launchIn(viewModelScope)
 
+    }
+
+    /** Places [pkg] into cell [index]. Returns false when the cell cannot take it: a full folder, or the same app. */
+    private fun placeHomeApp(index: Int, pkg: String): Boolean {
+        val target = _state.value.homeCells.getOrNull(index)
+        val result: HomeCell = when {
+            target == null                -> HomeCell(listOf(pkg))
+            target.packages.contains(pkg) -> return false
+            target.isFolder               -> if (target.packages.size < HomeCell.FOLDER_MAX) {
+                HomeCell(target.packages + pkg)
+            } else {
+                return false
+            }
+            else                          -> HomeCell(listOf(target.packages.first(), pkg)) // two apps make a folder
+        }
+        commitHome { it[index] = result }
+        return true
+    }
+
+    /** Tapping a cell places the pending app there, or completes a move or swap. */
+    private fun handleHomeTap(index: Int) {
+        val s = _state.value
+        s.pendingHomeAdd?.let { app ->
+            if (placeHomeApp(index, app.packageName)) _state.update { it.copy(pendingHomeAdd = null) }
+            return
+        }
+        val from = s.movingHomeIndex ?: return
+        _state.update { it.copy(movingHomeIndex = null) }
+        if (from != index) {
+            commitHome { cells ->
+                val moved = cells[from]
+                cells[from] = cells[index]
+                cells[index] = moved
+            }
+        }
+    }
+
+    /** Applies [edit] to a copy of the grid, updates state at once, and persists it. */
+    private fun commitHome(edit: (MutableList<HomeCell?>) -> Unit) {
+        val updated = _state.value.homeCells.toMutableList().also(edit)
+        _state.update { it.copy(homeCells = updated) }
+        viewModelScope.launch { settingsRepo.setHomeCells(updated) }
     }
 
     /**
@@ -194,6 +252,25 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             is AuraEvent.SetSwipeDownAction -> viewModelScope.launch { settingsRepo.setSwipeDownAction(event.action) }
             is AuraEvent.SetDoubleTapAction -> viewModelScope.launch { settingsRepo.setDoubleTapAction(event.action) }
             is AuraEvent.SetColorTheme      -> viewModelScope.launch { settingsRepo.setColorTheme(event.theme) }
+            is AuraEvent.StartHomeAdd       -> _state.update {
+                it.copy(pendingHomeAdd = event.app, movingHomeIndex = null, selectedTab = NavigationTab.HOME)
+            }
+            is AuraEvent.BeginMoveHome      -> _state.update {
+                it.copy(movingHomeIndex = event.index, pendingHomeAdd = null)
+            }
+            is AuraEvent.TapHomeCell        -> handleHomeTap(event.index)
+            is AuraEvent.RemoveHomeCell     -> {
+                commitHome { it[event.index] = null }
+                _state.update { st -> st.copy(movingHomeIndex = null) }
+            }
+            is AuraEvent.RemoveFromFolder   -> commitHome { cells ->
+                val cell = cells.getOrNull(event.index) ?: return@commitHome
+                val rest = cell.packages.filterNot { it == event.packageName }
+                cells[event.index] = if (rest.isEmpty()) null else HomeCell(rest)
+            }
+            AuraEvent.CancelHomeEdit        -> _state.update {
+                it.copy(pendingHomeAdd = null, movingHomeIndex = null)
+            }
             is AuraEvent.RotateDockGroup    -> {
                 val cur      = _state.value.settings.activeDockGroup
                 val newGroup = ((cur + event.delta) % 3 + 3) % 3

@@ -140,9 +140,14 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
     val context         = LocalContext.current
     val settings        = state.settings
     var showHomeMenu by remember { mutableStateOf(false) }
+    var openFolder by remember { mutableStateOf<Int?>(null) }
+    var showStyleSheet by remember { mutableStateOf(false) }
     val inPlacementMode = state.pendingDockAdd != null
 
     BackHandler(enabled = inPlacementMode) { onEvent(AuraEvent.CancelDockAdd) }
+    BackHandler(enabled = state.pendingHomeAdd != null || state.movingHomeIndex != null) {
+        onEvent(AuraEvent.CancelHomeEdit)
+    }
 
     Box(
         modifier = Modifier
@@ -159,19 +164,45 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             modifier            = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(12.dp))
-
-
-            Spacer(Modifier.weight(1f))
+            // Aura Glance: time and date, top left.
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                AuraGlance()
+            }
 
             if (inPlacementMode) {
                 PlacementBanner(appName = state.pendingDockAdd?.label ?: "")
-                Spacer(Modifier.height(12.dp))
-            } else {
-                ClockBlock()
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.pendingHomeAdd != null) {
+                HomeEditBanner(
+                    text     = "Tap a spot for ${state.pendingHomeAdd?.label.orEmpty()}",
+                    onCancel = { onEvent(AuraEvent.CancelHomeEdit) }
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            state.movingHomeIndex?.let { moving ->
+                HomeEditBanner(
+                    text           = "Tap a spot to move it",
+                    onCancel       = { onEvent(AuraEvent.CancelHomeEdit) },
+                    secondaryLabel = "Remove",
+                    onSecondary    = { onEvent(AuraEvent.RemoveHomeCell(moving)) }
+                )
+                Spacer(Modifier.height(8.dp))
             }
 
-            Spacer(Modifier.weight(1f))
+            HomeGrid(
+                cells        = state.homeCells,
+                apps         = state.apps,
+                pm           = context.packageManager,
+                editing      = state.pendingHomeAdd != null || state.movingHomeIndex != null,
+                movingIndex  = state.movingHomeIndex,
+                onTap        = { onEvent(AuraEvent.TapHomeCell(it)) },
+                onLaunch     = { onEvent(AuraEvent.Launch(it)) },
+                onLongPress  = { onEvent(AuraEvent.BeginMoveHome(it)) },
+                onOpenFolder = { openFolder = it },
+                modifier     = Modifier.weight(1f).fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
 
             val group = state.settings.activeDockGroup.coerceIn(0, DOCK_GROUPS - 1)
 
@@ -201,10 +232,26 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             Spacer(Modifier.height(16.dp))
         }
 
+        openFolder?.let { index ->
+            state.homeCells.getOrNull(index)?.takeIf { it.isFolder }?.let { cell ->
+                FolderSheet(
+                    cell      = cell,
+                    apps      = state.apps,
+                    pm        = context.packageManager,
+                    onDismiss = { openFolder = null },
+                    onLaunch  = { pkg -> openFolder = null; onEvent(AuraEvent.Launch(pkg)) },
+                    onRemove  = { pkg -> onEvent(AuraEvent.RemoveFromFolder(index, pkg)) }
+                )
+            }
+        }
+        if (showStyleSheet) {
+            StyleSheet(state = state, onEvent = onEvent, onDismiss = { showStyleSheet = false })
+        }
+
         if (showHomeMenu) {
             HomeActionSheet(
                 onDismiss    = { showHomeMenu = false },
-                onWallpaper  = { showHomeMenu = false; onEvent(AuraEvent.PickWallpaper) },
+                onCustomize = { showHomeMenu = false; showStyleSheet = true },
                 onWidgets    = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.WIDGETS)) },
                 onSettings   = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.SETTINGS)) }
             )
@@ -216,13 +263,13 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
 @Composable
 private fun HomeActionSheet(
     onDismiss:   () -> Unit,
-    onWallpaper: () -> Unit,
+    onCustomize: () -> Unit,
     onWidgets:   () -> Unit,
     onSettings:  () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            SheetRow(Icons.Default.Palette,  "Change wallpaper", onWallpaper)
+            SheetRow(Icons.Default.Palette,  "Customize look", onCustomize)
             SheetRow(Icons.Default.Widgets,  "Widgets",          onWidgets)
             SheetRow(Icons.Default.Settings, "Launcher settings", onSettings)
             Spacer(Modifier.height(16.dp))
@@ -307,12 +354,12 @@ private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
 // ─── Clock ────────────────────────────────────────────────────────────────────
 
 /**
- * Live clock. It redraws on the system's minute tick and on time or timezone
- * changes, so there is no 1-second polling loop. Formatters are created once per
+ * Aura Glance: time and date at the top left. It redraws on the system's minute tick and
+ * on time or timezone changes, so there is no polling loop. Formatters are created once per
  * composition, because building locale data on every update is expensive.
  */
 @Composable
-private fun ClockBlock() {
+private fun AuraGlance() {
     val context = LocalContext.current
     var now by remember { mutableStateOf(Date()) }
 
@@ -333,29 +380,27 @@ private fun ClockBlock() {
 
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateFmt = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
-    val labelShadow = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 4f)
+    val shadow  = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 4f)
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(horizontalAlignment = Alignment.Start) {
         Text(
             text  = timeFmt.format(now),
-            style = MaterialTheme.typography.displayLarge.copy(
-                fontWeight = FontWeight.Light, fontSize = 80.sp,
-                color = MaterialTheme.colorScheme.onBackground, shadow = labelShadow
+            style = MaterialTheme.typography.displaySmall.copy(
+                fontWeight = FontWeight.Light,
+                color      = MaterialTheme.colorScheme.onBackground,
+                shadow     = shadow
             )
         )
         Text(
             text  = dateFmt.format(now),
-            style = MaterialTheme.typography.titleMedium.copy(
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
-                shadow = labelShadow
+            style = MaterialTheme.typography.titleSmall.copy(
+                color  = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
+                shadow = shadow
             )
         )
     }
 }
 
-// ─── Dock row ─────────────────────────────────────────────────────────────────
-
-@OptIn(ExperimentalFoundationApi::class)
 private const val DOCK_GROUPS = 3
 private const val DOCK_SLOTS_PER_GROUP = 4
 

@@ -74,6 +74,7 @@ import dev.aura.launcher.ui.home.AuraUiState
 import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Home
 
 @Composable
 fun DrawerScreen(
@@ -189,6 +190,7 @@ fun DrawerScreen(
                                 onUninstall = { onEvent(AuraEvent.Uninstall(app.packageName)) },
                                 onAppInfo   = { onEvent(AuraEvent.ShowAppInfo(app.packageName)) },
                                 onAddToDock = { onEvent(AuraEvent.StartDockAdd(app)) },
+                                onAddToHome = { onEvent(AuraEvent.StartHomeAdd(app)) },
                                 hasNotification = app.packageName in state.notifiedPackages
                             )
                         }
@@ -226,6 +228,7 @@ fun DrawerScreen(
                                     onUninstall = { onEvent(AuraEvent.Uninstall(app.packageName)) },
                                     onAppInfo   = { onEvent(AuraEvent.ShowAppInfo(app.packageName)) },
                                     onAddToDock = { onEvent(AuraEvent.StartDockAdd(app)) },
+                                    onAddToHome = { onEvent(AuraEvent.StartHomeAdd(app)) },
                                     hasNotification = app.packageName in state.notifiedPackages
                                 )
                             }
@@ -304,6 +307,7 @@ fun AppGridItem(
     onUninstall: () -> Unit,
     onAppInfo:   () -> Unit,
     onAddToDock: () -> Unit,
+    onAddToHome: () -> Unit,
     hasNotification: Boolean = false
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -393,6 +397,11 @@ fun AppGridItem(
                     onClick     = { menuExpanded = false; onAddToDock() }
                 )
             }
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Default.Home, null, modifier = Modifier.size(18.dp)) },
+                text        = { Text("Add to Home") },
+                onClick     = { menuExpanded = false; onAddToHome() }
+            )
         }
     }
 }
