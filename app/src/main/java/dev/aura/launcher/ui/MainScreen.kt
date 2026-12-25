@@ -66,15 +66,13 @@ private val SheetSpring = spring<Float>(dampingRatio = 0.96f, stiffness = 540f)
  */
 private suspend fun AnchoredDraggableState<SheetValue>.animateSheetTo(rest: SheetValue, restOffset: Float) {
     val start = offset
-    if (start.isNaN()) {
-        snapTo(rest)
-        return
-    }
+    if (start.isNaN()) return  // anchors are not measured yet; the first layout will settle them
     val animatable = Animatable(start)
     animatable.animateTo(targetValue = restOffset, animationSpec = SheetSpring) {
         anchoredDrag { dragTo(animatable.value) }
     }
-    snapTo(rest)
+    // The offset now sits on the rest anchor, so settle commits to it and updates currentValue.
+    settle(0f)
 }
 
 /**
