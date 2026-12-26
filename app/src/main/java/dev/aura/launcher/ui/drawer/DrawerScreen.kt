@@ -93,6 +93,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Settings
 import android.content.Context
@@ -117,9 +120,11 @@ fun DrawerScreen(
     state:   AuraUiState,
     onEvent: (AuraEvent) -> Unit,
     modifier: Modifier = Modifier,
-    categoryChipsEnabled: Boolean = false
+    categoryChipsEnabled: Boolean = false,
+    autoFocusSearch: Boolean = false
 ) {
-    val pm          = LocalContext.current.packageManager
+    val context     = LocalContext.current
+    val pm          = context.packageManager
     val columns     = state.settings.drawerColumns.coerceIn(1, 6)
     val haptic      = LocalHapticFeedback.current
     val clipboard   = LocalClipboardManager.current
@@ -178,6 +183,15 @@ fun DrawerScreen(
     var scrubLetter by remember { mutableStateOf<Char?>(null) }
     var boxHeightPx by remember { mutableIntStateOf(0) }
     val gridState      = rememberLazyGridState()
+    LaunchedEffect(state.isSearching, effectiveCategory) {
+        gridState.scrollToItem(0)
+    }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(autoFocusSearch) {
+        if (autoFocusSearch) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
 
     val letterPositions = remember(grouped, suggestedVisible) {
@@ -204,14 +218,20 @@ fun DrawerScreen(
 
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // ImeAction.Go: copy a util answer (math/unit conversion), else launch the #1 result.
+    // ImeAction.Go follows the visual priority of the rows nearest the pill:
+    // util answer (copy) > settings shortcut > launcher shortcut > #1 app.
     val onSearchGo: () -> Unit = {
         keyboard?.hide()
-        val answer = utilAnswer
-        if (answer != null) {
-            clipboard.setText(AnnotatedString(answer))
-        } else {
-            state.searchResults.firstOrNull()?.let { onEvent(AuraEvent.Launch(it.packageName)) }
+        val settingsShortcut = if (state.settings.mathAndSettingsSearch) {
+            state.shortcutResults.firstOrNull()
+        } else null
+        val launcherShortcut = state.launcherShortcuts.firstOrNull()
+        when {
+            utilAnswer != null -> clipboard.setText(AnnotatedString(utilAnswer))
+            settingsShortcut != null -> launchSettingsShortcut(context, settingsShortcut.action)
+            launcherShortcut != null -> onEvent(AuraEvent.LaunchShortcut(launcherShortcut))
+            else -> state.searchResults.firstOrNull()
+                ?.let { onEvent(AuraEvent.Launch(it.packageName)) }
         }
     }
 
@@ -225,6 +245,7 @@ fun DrawerScreen(
                     onQueryChange = { onEvent(AuraEvent.Search(it)) },
                     onClear       = { onEvent(AuraEvent.ClearSearch) },
                     onGo          = onSearchGo,
+                    focusRequester = focusRequester,
                     modifier      = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
@@ -298,7 +319,10 @@ fun DrawerScreen(
                                 onAddToHome = { onEvent(AuraEvent.StartHomeAdd(app)) },
                                 hasNotification = app.packageName in state.notifiedPackages,
                                 highlightQuery = state.searchQuery,
-                                isTopResult = app.packageName == state.searchResults.firstOrNull()?.packageName
+                                isTopResult = utilAnswer == null &&
+                                    !(state.settings.mathAndSettingsSearch && state.shortcutResults.isNotEmpty()) &&
+                                    state.launcherShortcuts.isEmpty() &&
+                                    app.packageName == state.searchResults.firstOrNull()?.packageName
                             )
                         }
                     } else {
@@ -503,6 +527,7 @@ fun DrawerScreen(
                     onQueryChange = { onEvent(AuraEvent.Search(it)) },
                     onClear       = { onEvent(AuraEvent.ClearSearch) },
                     onGo          = onSearchGo,
+                    focusRequester = focusRequester,
                     modifier      = Modifier
                         .fillMaxWidth()
                         .imePadding()
@@ -520,6 +545,7 @@ private fun DrawerSearchField(
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
     onGo: () -> Unit,
+    focusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
     OutlinedTextField(
@@ -543,7 +569,7 @@ private fun DrawerSearchField(
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
             unfocusedBorderColor    = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
         ),
-        modifier = modifier
+        modifier = modifier.focusRequester(focusRequester)
     )
 }
 

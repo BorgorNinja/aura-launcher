@@ -119,6 +119,16 @@ object AppSearch {
             if (normText[i].isLetterOrDigit()) {
                 val start = i
                 while (i < normText.length && normText[i].isLetterOrDigit()) {
+                    if (i > start) {
+                        // Split camelCase humps ("YouTube" -> "You"|"Tube") to
+                        // mirror the ranker's index tokenization, so initials
+                        // highlighting matches tier-1 initials matches.
+                        val curOrig = origIndex.getOrNull(i)?.let { label.getOrNull(it) }
+                        val prevOrig = origIndex.getOrNull(i - 1)?.let { label.getOrNull(it) }
+                        if (curOrig?.isUpperCase() == true &&
+                            (prevOrig?.isLowerCase() == true || prevOrig?.isDigit() == true)
+                        ) break
+                    }
                     compactNormIdx += i
                     i++
                 }

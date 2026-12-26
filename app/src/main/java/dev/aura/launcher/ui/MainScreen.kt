@@ -151,6 +151,18 @@ fun MainScreen(
         }
     }
 
+    // Pill taps select APPS while the sheet is still at Home; a swipe-up settle
+    // selects APPS only once the sheet is already at Drawer. Remembering that
+    // distinction lets the drawer auto-focus for pill taps, while swipe-up
+    // focus stays gated by autoOpenKeyboardOnSwipeUp.
+    var pillOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(state.selectedTab) {
+        if (state.selectedTab == NavigationTab.APPS && sheet.currentValue == SheetValue.Home) {
+            pillOpened = true
+        }
+        if (state.selectedTab != NavigationTab.APPS) pillOpened = false
+    }
+
     // Fractional drawer position: 1 = drawer fully up, 0 = Home. Guards against the
     // offset not being measured yet (NaN) on the first frame.
     fun drawerProgress(): Float {
@@ -216,6 +228,9 @@ fun MainScreen(
     // keeps a static 2-page count (page indices never shift under
     // rememberPagerState); the shelf page is emptied and locked below.
     LaunchedEffect(state.settings.shelfEnabled) {
+        if (!state.settings.shelfEnabled && currentTab == NavigationTab.WIDGETS) {
+            onEvent(AuraEvent.SelectTab(NavigationTab.HOME))
+        }
         if (!state.settings.shelfEnabled && pagerState.currentPage == SHELF_PAGE) {
             pagerState.animateScrollToPage(HOME_PAGE)
             if (currentTab == NavigationTab.WIDGETS) {
@@ -228,9 +243,11 @@ fun MainScreen(
     // only counts as WIDGETS while the shelf is enabled (see above).
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            onEvent(AuraEvent.SelectTab(
-                if (page == SHELF_PAGE && shelfEnabledNow) NavigationTab.WIDGETS else NavigationTab.HOME
-            ))
+            if (currentTab != NavigationTab.SETTINGS && currentTab != NavigationTab.APPS) {
+                onEvent(AuraEvent.SelectTab(
+                    if (page == SHELF_PAGE && shelfEnabledNow) NavigationTab.WIDGETS else NavigationTab.HOME
+                ))
+            }
         }
     }
 
@@ -316,6 +333,8 @@ fun MainScreen(
                 DrawerScreen(
                     state    = state,
                     onEvent  = onEvent,
+                    autoFocusSearch = sheet.targetValue == SheetValue.Drawer &&
+                        (pillOpened || state.settings.autoOpenKeyboardOnSwipeUp),
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {

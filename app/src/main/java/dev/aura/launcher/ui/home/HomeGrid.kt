@@ -60,6 +60,7 @@ fun HomeGrid(
     // AuraSettings has no such field yet, so this defaults true until that field lands
     // (see cross-file dependency in the HomeTab report) — then HomeTab passes it through.
     showLabels: Boolean = true,
+    iconScale: Float = 1f,
     // Long-press on an empty cell: the cells cover most of the canvas, so the
     // parent Box in HomeTab never sees those gestures — route them here instead.
     onLongPressEmpty: () -> Unit = {},
@@ -166,9 +167,9 @@ private fun AppTile(packageName: String, label: String, pm: PackageManager, show
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val icon = rememberAppIcon(packageName, pm)
         if (icon != null) {
-            Image(bitmap = icon, contentDescription = label, modifier = Modifier.size(52.dp))
+            Image(bitmap = icon, contentDescription = label, modifier = Modifier.size((52f * iconScale).dp))
         } else {
-            Box(Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
+            Box(Modifier.size((52f * iconScale).dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
         }
         if (showLabels) {
             Spacer(Modifier.height(4.dp))

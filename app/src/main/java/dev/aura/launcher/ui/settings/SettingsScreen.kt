@@ -350,13 +350,15 @@ private fun SettingsContent(
                             "notifications" -> "Swipe ↓ Notifications"
                             "camera"        -> "Swipe ↓ Camera"
                             "assistant"     -> "Swipe ↓ Assistant"
+                            "lock"          -> "Swipe ↓ Lock screen"
                             else            -> "Swipe ↓ Off"
                         }
                         val dt = when (settings.doubleTapAction) {
                             "clock"     -> "· 2× Clock"
                             "camera"    -> "· 2× Camera"
                             "assistant" -> "· 2× Assistant"
-                            else        -> ""
+                            "lock"        -> "· 2× Lock screen"
+                            else          -> ""
                         }
                         append(sd)
                         if (dt.isNotEmpty()) append("  $dt")

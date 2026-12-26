@@ -65,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,6 +152,8 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
     var openFolder by remember { mutableStateOf<Int?>(null) }
     var showStyleSheet by remember { mutableStateOf(false) }
     val inPlacementMode = state.pendingDockAdd != null
+    val currentSettings by rememberUpdatedState(settings)
+    val currentInPlacement by rememberUpdatedState(inPlacementMode)
 
     BackHandler(enabled = inPlacementMode) { onEvent(AuraEvent.CancelDockAdd) }
     BackHandler(enabled = state.pendingHomeAdd != null || state.movingHomeIndex != null) {
@@ -171,8 +174,8 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             .pointerInput("doubletap") {
                 // Swipes are handled by the shell (MainScreen), so only taps live here.
                 detectTapGestures(
-                    onDoubleTap = { executeGestureAction(context, settings.doubleTapAction) },
-                    onLongPress = { if (!inPlacementMode) showHomeMenu = true }
+                    onDoubleTap = { executeGestureAction(context, currentSettings.doubleTapAction) },
+                    onLongPress = { if (!currentInPlacement) showHomeMenu = true }
                 )
             }
     ) {
@@ -220,9 +223,10 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
                 movingIndex  = state.movingHomeIndex,
                 onTap        = { onEvent(AuraEvent.TapHomeCell(it)) },
                 onLaunch     = { onEvent(AuraEvent.Launch(it)) },
-                onLongPress  = { onEvent(AuraEvent.BeginMoveHome(it)) },
+                onLongPress  = { if (!state.settings.lockLayout) onEvent(AuraEvent.BeginMoveHome(it)) },
                 onOpenFolder = { openFolder = it },
                 showLabels   = state.settings.showHomeLabels,
+                iconScale    = state.settings.homeIconSize,
                 onLongPressEmpty = { if (!inPlacementMode) showHomeMenu = true },
                 modifier     = Modifier.weight(1f).fillMaxWidth()
             )
@@ -241,6 +245,8 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
                 pm                    = pm,
                 showLabels            = state.settings.showDockLabels,
                 smartVacantFill       = state.settings.smartVacantFill,
+                triDockEnabled        = state.settings.triDockEnabled,
+                dockGlassCapsule      = state.settings.dockGlassCapsule,
                 onLaunch              = { onEvent(AuraEvent.Launch(it)) },
                 onRemoveFromDock      = { absIndex -> onEvent(AuraEvent.RemoveFromDock(absIndex)) },
                 onSlotTap             = { slotInGroup -> onEvent(AuraEvent.PlaceDockApp(slotInGroup)) },
@@ -274,7 +280,10 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
                     pm        = context.packageManager,
                     onDismiss = { openFolder = null },
                     onLaunch  = { pkg -> openFolder = null; onEvent(AuraEvent.Launch(pkg)) },
-                    onRemove  = { pkg -> onEvent(AuraEvent.RemoveFromFolder(index, pkg)) }
+                    onRemove  = { pkg ->
+                        onEvent(AuraEvent.RemoveFromFolder(index, pkg))
+                        if (cell.packages.size <= 1) openFolder = null
+                    }
                 )
             }
         }
@@ -286,6 +295,7 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             HomeActionSheet(
                 onDismiss    = { showHomeMenu = false },
                 onCustomize = { showHomeMenu = false; showStyleSheet = true },
+                showWidgetsRow = state.settings.shelfEnabled,
                 onWidgets    = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.WIDGETS)) },
                 onSettings   = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.SETTINGS)) }
             )
@@ -299,12 +309,13 @@ private fun HomeActionSheet(
     onDismiss:   () -> Unit,
     onCustomize: () -> Unit,
     onWidgets:   () -> Unit,
-    onSettings:  () -> Unit
+    onSettings:  () -> Unit,
+    showWidgetsRow: Boolean = true
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             SheetRow(Icons.Default.Palette,  "Customize · Wallpaper & Style", onCustomize)
-            SheetRow(Icons.Default.Widgets,  "Widgets (−1 Aura Shelf)",        onWidgets)
+            if (showWidgetsRow) SheetRow(Icons.Default.Widgets,  "Widgets (−1 Aura Shelf)",        onWidgets)
             SheetRow(Icons.Default.Settings, "Home Settings",                  onSettings)
             Spacer(Modifier.height(16.dp))
         }
@@ -446,10 +457,10 @@ private fun AuraGlance(settings: AuraSettings) {
         onDispose { context.unregisterReceiver(receiver) }
     }
 
-    val timeFmt = remember(settings.use24HourClock) {
+    val timeFmt = remember(settings.use24HourClock, java.util.TimeZone.getDefault().id) {
         SimpleDateFormat(if (settings.use24HourClock) "HH:mm" else "h:mm a", Locale.getDefault())
     }
-    val dateFmt = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
+    val dateFmt = remember(java.util.TimeZone.getDefault().id) { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
 
     // Next alarm within 24h (AlarmManager.getNextAlarmClock, 0 permissions).
     val alarmInfo = remember(now) {
@@ -582,6 +593,8 @@ private fun DockRow(
     pm:                    PackageManager,
     showLabels:            Boolean,
     smartVacantFill:       Boolean,
+    triDockEnabled:        Boolean,
+    dockGlassCapsule:      Boolean,
     onLaunch:              (String) -> Unit,
     onRemoveFromDock:      (Int) -> Unit,    // absolute slot index
     onSlotTap:             (Int) -> Unit,    // slot index within the group being placed into
@@ -589,16 +602,19 @@ private fun DockRow(
     onPinSuggestion:       (AppInfo, Int) -> Unit, // app, slot index within group 0
     onLongPressBackground: () -> Unit
 ) {
-    val dockPager = rememberPagerState(initialPage = activeGroup.coerceIn(0, DOCK_GROUPS - 1)) { DOCK_GROUPS }
+    val dockPager = rememberPagerState(
+        initialPage = if (triDockEnabled) activeGroup.coerceIn(0, DOCK_GROUPS - 1) else 0
+    ) { if (triDockEnabled) DOCK_GROUPS else 1 }
 
-    LaunchedEffect(activeGroup) {
-        if (!dockPager.isScrollInProgress && dockPager.currentPage != activeGroup) {
+    LaunchedEffect(activeGroup, triDockEnabled) {
+        if (triDockEnabled && !dockPager.isScrollInProgress && dockPager.currentPage != activeGroup) {
             dockPager.animateScrollToPage(activeGroup)
         }
     }
+    val currentActiveGroup by rememberUpdatedState(activeGroup)
     LaunchedEffect(dockPager) {
         snapshotFlow { dockPager.settledPage }.collect { page ->
-            if (page != activeGroup) onRotateGroup(page - activeGroup)
+            if (page != currentActiveGroup) onRotateGroup(page - currentActiveGroup)
         }
     }
 
@@ -608,7 +624,7 @@ private fun DockRow(
             slots.getOrNull(group * DOCK_SLOTS_PER_GROUP + slot) != null
         }
     }
-    val showDots = populatedGroups > 1 || activeGroup != 0
+    val showDots = triDockEnabled && (populatedGroups > 1 || activeGroup != 0)
 
     // Smart vacant-slot suggestions for group 0 only (handoff §4): the frecency
     // leaders (launchCount desc, then label) that are not docked in any group,
@@ -629,7 +645,7 @@ private fun DockRow(
     }
 
     GlassSurface(
-        shape    = RoundedCornerShape(28.dp),
+        shape    = if (dockGlassCapsule) RoundedCornerShape(28.dp) else RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .nestedScroll(DockHorizontalLock)

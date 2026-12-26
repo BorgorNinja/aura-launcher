@@ -81,6 +81,7 @@ fun WidgetDashboardScreen(
     // menu never calls PackageManager during composition either.
     // (Handoff §7 prefers this pre-resolution in AuraViewModel; until the
     // ViewModel exposes a resolved WidgetSlotUi list, this is the async home.)
+    var infosLoaded by remember { mutableStateOf(false) }
     val infos by produceState<Map<Int, Pair<AppWidgetProviderInfo, String>>>(emptyMap(), state.widgetIds) {
         value = withContext(Dispatchers.IO) {
             val manager = AppWidgetManager.getInstance(context)
@@ -92,6 +93,7 @@ fun WidgetDashboardScreen(
                 }
             }.toMap()
         }
+        infosLoaded = true
     }
 
     // Display order for Reorder. AuraViewModel/AuraSettings expose no reorder
@@ -99,7 +101,7 @@ fun WidgetDashboardScreen(
     // list only; a new VM list (add/remove) re-syncs it. Persisting needs a
     // ReorderWidgets event + SettingsRepository setter (cross-file dep).
     var displayedIds by remember { mutableStateOf(state.widgetIds) }
-    LaunchedEffect(state.widgetIds) { displayedIds = state.widgetIds }
+    LaunchedEffect(state.widgetIds) { displayedIds = state.widgetIds; infosLoaded = false }
 
     // Transparent so the wallpaper/scrim from MainScreen shows through the
     // shelf (handoff §3.3); content color stays pinned for legibility.
@@ -161,6 +163,14 @@ fun WidgetDashboardScreen(
                                             }
                                         }
                                     },
+                                    onRemove = {
+                                        runCatching { host.deleteAppWidgetId(widgetId) }
+                                        onEvent(AuraEvent.RemoveWidget(widgetId))
+                                    }
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            } else if (infosLoaded) {
+                                WidgetErrorCard(
                                     onRemove = {
                                         runCatching { host.deleteAppWidgetId(widgetId) }
                                         onEvent(AuraEvent.RemoveWidget(widgetId))
