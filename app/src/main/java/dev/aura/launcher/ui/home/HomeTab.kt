@@ -1,10 +1,14 @@
 package dev.aura.launcher.ui.home
 
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
@@ -14,6 +18,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import dev.aura.launcher.ui.animation.LauncherAnimations
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +26,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -62,9 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -90,6 +94,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
 import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.data.model.AppInfo
+import dev.aura.launcher.data.model.AuraSettings
 import dev.aura.launcher.service.LockScreenService
 import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.navigation.NavigationTab
@@ -100,6 +105,7 @@ import java.util.Date
 import java.util.Locale
 import dev.aura.launcher.util.LocalLightWallpaper
 import dev.aura.launcher.util.LightWallpaperLabel
+import dev.aura.launcher.util.LightWallpaperLabelShadow
 
 // ─── Gesture action executor ──────────────────────────────────────────────────
 
@@ -151,6 +157,14 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
         onEvent(AuraEvent.CancelHomeEdit)
     }
 
+    // Empty-canvas long-press (handoff §4): Home subtly recedes (0.94f) behind the
+    // hidden menu. The animated value is read only inside graphicsLayer below.
+    val homeMenuScale by animateFloatAsState(
+        targetValue   = if (showHomeMenu) 0.94f else 1f,
+        animationSpec = spring(0.88f, 480f), // HomeSheetSpring (handoff §7)
+        label         = "home_menu_scale"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -163,13 +177,17 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             }
     ) {
         Column(
-            modifier            = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+            modifier            = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .graphicsLayer {
+                    scaleX = homeMenuScale
+                    scaleY = homeMenuScale
+                },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Aura Glance: time and date, top left.
             if (state.settings.showGlance) {
                 Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    AuraGlance()
+                    AuraGlance(state.settings)
                 }
             }
 
@@ -204,6 +222,8 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
                 onLaunch     = { onEvent(AuraEvent.Launch(it)) },
                 onLongPress  = { onEvent(AuraEvent.BeginMoveHome(it)) },
                 onOpenFolder = { openFolder = it },
+                showLabels   = state.settings.showHomeLabels,
+                onLongPressEmpty = { if (!inPlacementMode) showHomeMenu = true },
                 modifier     = Modifier.weight(1f).fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
@@ -214,18 +234,28 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             val pm = LocalContext.current.packageManager
             DockRow(
                 slots                 = state.dockSlots,
+                apps                  = state.apps,
                 activeGroup           = group,
                 pendingAdd            = state.pendingDockAdd,
                 notifiedPackages      = state.notifiedPackages,
                 pm                    = pm,
+                showLabels            = state.settings.showDockLabels,
+                smartVacantFill       = state.settings.smartVacantFill,
                 onLaunch              = { onEvent(AuraEvent.Launch(it)) },
                 onRemoveFromDock      = { absIndex -> onEvent(AuraEvent.RemoveFromDock(absIndex)) },
                 onSlotTap             = { slotInGroup -> onEvent(AuraEvent.PlaceDockApp(slotInGroup)) },
                 onRotateGroup         = { delta -> onEvent(AuraEvent.RotateDockGroup(delta)) },
+                onPinSuggestion       = { app, slotInGroup ->
+                    // StartDockAdd updates state synchronously, so PlaceDockApp sees it.
+                    onEvent(AuraEvent.StartDockAdd(app))
+                    onEvent(AuraEvent.PlaceDockApp(slotInGroup))
+                },
                 onLongPressBackground = { onEvent(AuraEvent.PickWallpaper) }
             )
 
-            // Search sits under the dock, within thumb reach.
+            // Search sits under the dock, within thumb reach. Opening the drawer is
+            // all this file can do: focusing the drawer's input / showing the keyboard
+            // must happen in DrawerScreen where the field lives (cross-file dependency).
             if (!inPlacementMode) {
                 Spacer(Modifier.height(12.dp))
                 SearchPill(
@@ -273,9 +303,9 @@ private fun HomeActionSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            SheetRow(Icons.Default.Palette,  "Customize look", onCustomize)
-            SheetRow(Icons.Default.Widgets,  "Widgets",          onWidgets)
-            SheetRow(Icons.Default.Settings, "Launcher settings", onSettings)
+            SheetRow(Icons.Default.Palette,  "Customize · Wallpaper & Style", onCustomize)
+            SheetRow(Icons.Default.Widgets,  "Widgets (−1 Aura Shelf)",        onWidgets)
+            SheetRow(Icons.Default.Settings, "Home Settings",                  onSettings)
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -358,34 +388,100 @@ private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
 // ─── Clock ────────────────────────────────────────────────────────────────────
 
 /**
- * Aura Glance: time and date at the top left. It redraws on the system's minute tick and
- * on time or timezone changes, so there is no polling loop. Formatters are created once per
- * composition, because building locale data on every update is expensive.
+ * Aura Glance: time and date at the top left, plus the offline public-SDK chips
+ * (handoff §5C, preview `#glance-chips`): next alarm, battery %, audio indicator.
+ * It redraws on the system's minute tick (ACTION_TIME_TICK) and on time/timezone,
+ * battery and power-save changes, so there is no polling loop. Chip inputs that
+ * need a binder call (next alarm, charge ETA, music activity) are re-read only
+ * when [now] ticks, via remember(now) — never per frame. Formatters are created
+ * once per composition, because building locale data on every update is expensive.
+ * All APIs are public SDK with 0 permissions (Play-Protect-clean for `public`).
  */
 @Composable
-private fun AuraGlance() {
+private fun AuraGlance(settings: AuraSettings) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(Date()) }
+    var batteryPct by remember { mutableStateOf<Int?>(null) }
+    var batteryStatus by remember { mutableStateOf(BatteryManager.BATTERY_STATUS_UNKNOWN) }
+    var powerSave by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        powerSave = powerManager?.isPowerSaveMode == true
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                now = Date()
+                val evt = intent ?: return
+                when (evt.action) {
+                    Intent.ACTION_BATTERY_CHANGED -> {
+                        val level = evt.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        val scale = evt.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                        if (level >= 0 && scale > 0) batteryPct = level * 100 / scale
+                        batteryStatus = evt.getIntExtra(
+                            BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN
+                        )
+                    }
+                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED ->
+                        powerSave = powerManager?.isPowerSaveMode == true
+                    else -> now = Date()
+                }
             }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         }
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        val sticky = ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // ACTION_BATTERY_CHANGED is sticky: seed level/status without waiting for a change.
+        sticky?.let { intent ->
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) batteryPct = level * 100 / scale
+            batteryStatus = intent.getIntExtra(
+                BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN
+            )
+        }
         onDispose { context.unregisterReceiver(receiver) }
     }
 
-    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val timeFmt = remember(settings.use24HourClock) {
+        SimpleDateFormat(if (settings.use24HourClock) "HH:mm" else "h:mm a", Locale.getDefault())
+    }
     val dateFmt = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
-    val glanceColor = if (LocalLightWallpaper.current) LightWallpaperLabel else MaterialTheme.colorScheme.onBackground
-    val shadow  = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 4f)
+
+    // Next alarm within 24h (AlarmManager.getNextAlarmClock, 0 permissions).
+    val alarmInfo = remember(now) {
+        runCatching { context.getSystemService(AlarmManager::class.java)?.nextAlarmClock }
+            .getOrNull()
+            ?.takeIf { it.triggerTime in (now.time until now.time + 86_400_000L) }
+    }
+    val charging = batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
+        batteryStatus == BatteryManager.BATTERY_STATUS_FULL
+    // Charge ETA while charging (runCatching keeps older/OEM builds safe).
+    val chargeEta = remember(now, charging) {
+        if (!charging) null else runCatching {
+            context.getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining()
+        }.getOrNull()?.takeIf { it > 0 }?.let { ms ->
+            val totalMin = ms / 60_000L
+            val hours = totalMin / 60
+            val mins = totalMin % 60
+            if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+        }
+    }
+    // Audio indicator (AudioManager.isMusicActive, 0 permissions). Re-read on tick.
+    val musicActive = remember(now) {
+        runCatching { context.getSystemService(AudioManager::class.java)?.isMusicActive }
+            .getOrNull() == true
+    }
+
+    val light = LocalLightWallpaper.current
+    // Mirror HomeGrid label contrast: dark text + white halo on light wallpapers,
+    // white + black shadow on dark ones (was onBackground, at odds with both).
+    val glanceColor = if (light) LightWallpaperLabel else Color.White
+    val shadow = if (light) LightWallpaperLabelShadow
+        else Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 4f)
 
     Column(horizontalAlignment = Alignment.Start) {
         Text(
@@ -402,6 +498,58 @@ private fun AuraGlance() {
                 color  = glanceColor.copy(alpha = 0.72f),
                 shadow = shadow
             )
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier              = Modifier.padding(top = 6.dp)
+        ) {
+            if (settings.nextAlarm) alarmInfo?.let { info ->
+                GlanceChip(
+                    text    = "\u23F0 ${timeFmt.format(Date(info.triggerTime))}",
+                    color   = glanceColor,
+                    shadow  = shadow,
+                    light   = light,
+                    onClick = info.showIntent?.let { pending -> { runCatching { pending.send() } } }
+                )
+            }
+            if (settings.batteryEta) batteryPct?.let { pct ->
+                val label = buildString {
+                    append(if (charging) "\u26A1 " else "\uD83D\uDD0B ")
+                    append("$pct%")
+                    chargeEta?.let { append(" \u00B7 $it") }
+                    if (powerSave) append(" \u00B7 Saver")
+                }
+                GlanceChip(label, glanceColor, shadow, light, onClick = null)
+            }
+            if (settings.audioMedia && musicActive) {
+                GlanceChip("\uD83C\uDFA7 Audio on", glanceColor, shadow, light, onClick = null)
+            }
+        }
+    }
+}
+
+/** One Aura Glance chip: translucent pill over the wallpaper, tap target only for the alarm. */
+@Composable
+private fun GlanceChip(
+    text:    String,
+    color:   Color,
+    shadow:  Shadow,
+    light:   Boolean,
+    onClick: (() -> Unit)?
+) {
+    Surface(
+        shape   = RoundedCornerShape(50),
+        color   = if (light) Color.White.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.28f),
+        border  = BorderStroke(
+            1.dp,
+            if (light) Color.Black.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.18f)
+        ),
+        modifier = Modifier.then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+    ) {
+        Text(
+            text     = text,
+            style    = MaterialTheme.typography.labelSmall.copy(color = color, shadow = shadow),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
 }
@@ -427,14 +575,18 @@ private val DockHorizontalLock = object : NestedScrollConnection {
 @Composable
 private fun DockRow(
     slots:                 List<AppInfo?>,   // all 12 slots: three groups of four
+    apps:                  List<AppInfo>,    // for smart vacant-slot suggestions (group 0)
     activeGroup:           Int,
     pendingAdd:            AppInfo?,
     notifiedPackages:      Set<String>,
     pm:                    PackageManager,
+    showLabels:            Boolean,
+    smartVacantFill:       Boolean,
     onLaunch:              (String) -> Unit,
     onRemoveFromDock:      (Int) -> Unit,    // absolute slot index
     onSlotTap:             (Int) -> Unit,    // slot index within the group being placed into
     onRotateGroup:         (Int) -> Unit,
+    onPinSuggestion:       (AppInfo, Int) -> Unit, // app, slot index within group 0
     onLongPressBackground: () -> Unit
 ) {
     val dockPager = rememberPagerState(initialPage = activeGroup.coerceIn(0, DOCK_GROUPS - 1)) { DOCK_GROUPS }
@@ -457,6 +609,24 @@ private fun DockRow(
         }
     }
     val showDots = populatedGroups > 1 || activeGroup != 0
+
+    // Smart vacant-slot suggestions for group 0 only (handoff §4): the frecency
+    // leaders (launchCount desc, then label) that are not docked in any group,
+    // one per vacant slot. Tap launches; long-press pins (preview smart slot).
+    // Recomputed only when slots/apps change — not per frame.
+    val group0Suggestions = remember(slots, apps, smartVacantFill) {
+        if (!smartVacantFill) {
+            emptyList<AppInfo>()
+        } else {
+            val docked = slots.mapNotNull { it?.packageName }.toSet()
+            val vacant = (0 until DOCK_SLOTS_PER_GROUP).count { slot ->
+                slots.getOrNull(slot) == null
+            }
+            apps.filter { it.packageName !in docked }
+                .sortedWith(compareByDescending<AppInfo> { it.launchCount }.thenBy { it.label })
+                .take(vacant)
+        }
+    }
 
     GlassSurface(
         shape    = RoundedCornerShape(28.dp),
@@ -518,6 +688,7 @@ private fun DockRow(
                             alpha  = 1f - 0.65f * distance
                         }
                 ) {
+                    var vacantOrdinal = 0
                     for (slot in 0 until DOCK_SLOTS_PER_GROUP) {
                         val index = page * DOCK_SLOTS_PER_GROUP + slot
                         val app   = slots.getOrNull(index)
@@ -527,14 +698,33 @@ private fun DockRow(
                                 pm               = pm,
                                 dimmed           = pendingAdd != null,
                                 hasNotification  = app.packageName in notifiedPackages,
+                                showLabels       = showLabels,
                                 onLaunch         = if (pendingAdd == null && isActive) { { onLaunch(app.packageName) } } else null,
                                 onRemoveFromDock = { onRemoveFromDock(index) }
                             )
                         } else {
-                            VacantDockSlot(
-                                highlighted = pendingAdd != null && isActive,
-                                onTap       = if (pendingAdd != null && isActive) { { onSlotTap(slot) } } else null
-                            )
+                            val suggestion = if (page == 0) group0Suggestions.getOrNull(vacantOrdinal) else null
+                            vacantOrdinal++
+                            if (pendingAdd != null && isActive) {
+                                VacantDockSlot(
+                                    highlighted = true,
+                                    onTap       = { onSlotTap(slot) }
+                                )
+                            } else if (suggestion != null) {
+                                OccupiedDockSlot(
+                                    app              = suggestion,
+                                    pm               = pm,
+                                    dimmed           = false,
+                                    hasNotification  = false,
+                                    showLabels       = showLabels,
+                                    suggested        = true,
+                                    onLaunch         = if (isActive) { { onLaunch(suggestion.packageName) } } else null,
+                                    onRemoveFromDock = { onRemoveFromDock(index) },
+                                    onPin            = if (isActive) { { onPinSuggestion(suggestion, slot) } } else null
+                                )
+                            } else {
+                                VacantDockSlot(highlighted = false, onTap = null)
+                            }
                         }
                     }
                 }
@@ -549,12 +739,16 @@ private fun OccupiedDockSlot(
     pm:               PackageManager,
     dimmed:           Boolean,
     hasNotification:  Boolean,
+    showLabels:       Boolean,
+    suggested:        Boolean = false, // smart vacant-slot fill (group 0): ✦ badge, long-press pins
     onLaunch:         (() -> Unit)?,
-    onRemoveFromDock: () -> Unit
+    onRemoveFromDock: () -> Unit,
+    onPin:            (() -> Unit)? = null
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val icon     = rememberAppIcon(app.packageName, pm)
     val slotAlpha = if (dimmed) 0.35f else 1f
+    val light     = LocalLightWallpaper.current
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -567,16 +761,22 @@ private fun OccupiedDockSlot(
     Box {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
+            // Press scale / dim alpha are read inside graphicsLayer (handoff §3/§7),
+            // never as Modifier.scale/alpha in composition.
             modifier = Modifier
-                .scale(scale)
+                .graphicsLayer {
+                    val s = scale
+                    scaleX = s
+                    scaleY = s
+                    alpha = slotAlpha
+                }
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication        = null,
                     onClick           = { onLaunch?.invoke() },
-                    onLongClick       = { showMenu = true }
+                    onLongClick       = { if (suggested && onPin != null) onPin() else showMenu = true }
                 )
                 .padding(4.dp)
-                .alpha(slotAlpha)
         ) {
             Box {
                 if (icon != null) {
@@ -594,16 +794,39 @@ private fun OccupiedDockSlot(
                     )
                 }
                 if (hasNotification) NotificationDot()
+                if (suggested) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    ) {
+                        Text(
+                            "\u2726",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color     = MaterialTheme.colorScheme.onPrimary,
+                                fontSize  = 9.sp
+                            )
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text      = app.label,
-                style     = MaterialTheme.typography.labelSmall.copy(color = if (LocalLightWallpaper.current) LightWallpaperLabel else Color.White,
-                        shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)),
-                maxLines  = 1,
-                overflow  = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            if (showLabels) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text      = app.label,
+                    style     = MaterialTheme.typography.labelSmall.copy(
+                        color  = if (light) LightWallpaperLabel else Color.White,
+                        shadow = if (light) LightWallpaperLabelShadow
+                            else Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)
+                    ),
+                    maxLines  = 1,
+                    overflow  = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
 
         DropdownMenu(

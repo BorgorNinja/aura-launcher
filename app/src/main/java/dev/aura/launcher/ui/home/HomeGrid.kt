@@ -4,7 +4,6 @@ import android.content.pm.PackageManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,13 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -62,6 +56,13 @@ fun HomeGrid(
     onLaunch:     (String) -> Unit,
     onLongPress:  (Int) -> Unit,
     onOpenFolder: (Int) -> Unit,
+    // Spec default is labels on for the workspace grid (handoff §6 showHomeLabels=on);
+    // AuraSettings has no such field yet, so this defaults true until that field lands
+    // (see cross-file dependency in the HomeTab report) — then HomeTab passes it through.
+    showLabels: Boolean = true,
+    // Long-press on an empty cell: the cells cover most of the canvas, so the
+    // parent Box in HomeTab never sees those gestures — route them here instead.
+    onLongPressEmpty: () -> Unit = {},
     modifier:     Modifier = Modifier
 ) {
     val labels = remember(apps) { apps.associate { it.packageName to it.label } }
@@ -85,6 +86,8 @@ fun HomeGrid(
                         onLaunch     = onLaunch,
                         onLongPress  = onLongPress,
                         onOpenFolder = onOpenFolder,
+                        showLabels   = showLabels,
+                        onLongPressEmpty = onLongPressEmpty,
                         modifier     = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
@@ -105,6 +108,8 @@ private fun HomeCellView(
     onLaunch:     (String) -> Unit,
     onLongPress:  (Int) -> Unit,
     onOpenFolder: (Int) -> Unit,
+    showLabels:   Boolean,
+    onLongPressEmpty: () -> Unit,
     modifier:     Modifier
 ) {
     val shape = RoundedCornerShape(20.dp)
@@ -122,16 +127,22 @@ private fun HomeCellView(
                         else             -> onLaunch(cell.packages.first())
                     }
                 },
-                onLongClick = { if (!editing && cell != null) onLongPress(index) }
+                onLongClick = {
+                    when {
+                        editing       -> Unit // placing/moving: a long-press must not open the Home menu
+                        cell != null  -> onLongPress(index)
+                        else          -> onLongPressEmpty() // empty canvas: hidden Home menu (HomeTab)
+                    }
+                }
             )
     ) {
         if (cell == null) {
             if (editing) EmptyTarget()
         } else if (cell.isFolder) {
-            FolderIcon(cell.packages, pm)
+            FolderIcon(cell.packages, pm, showLabels)
         } else {
             val packageName = cell.packages.first()
-            AppTile(packageName, labels[packageName].orEmpty(), pm)
+            AppTile(packageName, labels[packageName].orEmpty(), pm, showLabels)
         }
         if (moving) {
             Box(Modifier.matchParentSize().border(2.dp, MaterialTheme.colorScheme.primary, shape))
@@ -150,7 +161,7 @@ private fun EmptyTarget() {
 }
 
 @Composable
-private fun AppTile(packageName: String, label: String, pm: PackageManager) {
+private fun AppTile(packageName: String, label: String, pm: PackageManager, showLabels: Boolean = true) {
     val light = LocalLightWallpaper.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val icon = rememberAppIcon(packageName, pm)
@@ -159,23 +170,25 @@ private fun AppTile(packageName: String, label: String, pm: PackageManager) {
         } else {
             Box(Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text      = label,
-            style     = MaterialTheme.typography.labelSmall.copy(
-                color  = if (light) LightWallpaperLabel else Color.White,
-                shadow = if (light) LightWallpaperLabelShadow else LabelShadow
-            ),
-            maxLines  = 1,
-            overflow  = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
+        if (showLabels) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text      = label,
+                style     = MaterialTheme.typography.labelSmall.copy(
+                    color  = if (light) LightWallpaperLabel else Color.White,
+                    shadow = if (light) LightWallpaperLabelShadow else LabelShadow
+                ),
+                maxLines  = 1,
+                overflow  = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
 /** A folder shows up to four of its apps in a 2×2 preview. */
 @Composable
-private fun FolderIcon(packages: List<String>, pm: PackageManager) {
+private fun FolderIcon(packages: List<String>, pm: PackageManager, showLabels: Boolean = true) {
     val light = LocalLightWallpaper.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Column(
@@ -203,15 +216,17 @@ private fun FolderIcon(packages: List<String>, pm: PackageManager) {
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text     = "Folder",
-            style    = MaterialTheme.typography.labelSmall.copy(
-                color  = if (light) LightWallpaperLabel else Color.White,
-                shadow = if (light) LightWallpaperLabelShadow else LabelShadow
-            ),
-            maxLines = 1
-        )
+        if (showLabels) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text     = "Folder",
+                style    = MaterialTheme.typography.labelSmall.copy(
+                    color  = if (light) LightWallpaperLabel else Color.White,
+                    shadow = if (light) LightWallpaperLabelShadow else LabelShadow
+                ),
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -225,7 +240,13 @@ private fun MiniIcon(packageName: String, pm: PackageManager) {
     }
 }
 
-/** Opened by tapping a folder. Tap an app to launch it, or remove it from the folder. */
+/**
+ * Opened by tapping a folder: a thumb-anchored glass overlay (preview
+ * `#folder-overlay`) with the folder's apps as a 4-wide grid. Tap launches,
+ * long-press removes from the folder (same action the old row's X gave).
+ * HomeCell has no name field yet, so the title stays "Folder" — naming
+ * folders needs a model/codec change (cross-file dependency, see report).
+ */
 @Composable
 fun FolderSheet(
     cell:      HomeCell,
@@ -236,50 +257,80 @@ fun FolderSheet(
     onRemove:  (String) -> Unit
 ) {
     val labels = remember(apps) { apps.associate { it.packageName to it.label } }
+    val rows = remember(cell.packages) { cell.packages.chunked(4) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Text("Folder", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(8.dp))
-            cell.packages.forEach { packageName ->
-                FolderRow(
-                    packageName = packageName,
-                    label       = labels[packageName] ?: packageName,
-                    pm          = pm,
-                    onLaunch    = { onLaunch(packageName) },
-                    onRemove    = { onRemove(packageName) }
+        GlassSurface(
+            shape    = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Folder", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("Close") }
+                }
+                Text(
+                    "Tap to open · long-press to remove",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(Modifier.height(12.dp))
+                rows.forEach { rowPackages ->
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment     = Alignment.Top,
+                        modifier              = Modifier.fillMaxWidth()
+                    ) {
+                        rowPackages.forEach { packageName ->
+                            FolderTile(
+                                packageName = packageName,
+                                label       = labels[packageName] ?: packageName,
+                                pm          = pm,
+                                onLaunch    = { onLaunch(packageName) },
+                                onRemove    = { onRemove(packageName) },
+                                modifier    = Modifier.weight(1f)
+                            )
+                        }
+                        // Pad a short last row so tiles keep their grid columns.
+                        repeat(4 - rowPackages.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
 
 @Composable
-private fun FolderRow(
+private fun FolderTile(
     packageName: String,
     label:       String,
     pm:          PackageManager,
     onLaunch:    () -> Unit,
-    onRemove:    () -> Unit
+    onRemove:    () -> Unit,
+    modifier:    Modifier = Modifier
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onLaunch)
-            .padding(vertical = 6.dp)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onLaunch, onLongClick = onRemove)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
         val icon = rememberAppIcon(packageName, pm)
         if (icon != null) {
-            Image(bitmap = icon, contentDescription = null, modifier = Modifier.size(40.dp).clip(CircleShape))
+            Image(bitmap = icon, contentDescription = label, modifier = Modifier.size(48.dp))
         } else {
-            Spacer(Modifier.size(40.dp))
+            Box(Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
         }
-        Spacer(Modifier.width(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        IconButton(onClick = onRemove) {
-            Icon(Icons.Default.Close, contentDescription = "Remove from folder")
-        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            style     = MaterialTheme.typography.labelSmall,
+            maxLines  = 1,
+            overflow  = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

@@ -51,7 +51,7 @@
             android:stateNotNeeded="true"
             android:enableOnBackInvokedCallback="true"
             android:screenOrientation="unspecified"
-            android:windowSoftInputMode="adjustPan"
+            android:windowSoftInputMode="adjustNothing"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode">
             <!-- Single component carrying MAIN + HOME + LAUNCHER + DEFAULT.
                  Stock Android finds this via queryIntentActivities(MAIN+LAUNCHER)

@@ -57,4 +57,8 @@ interface AppDao {
         WHERE packageName = :pkg
     """)
     suspend fun recordLaunch(pkg: String, nowMs: Long = System.currentTimeMillis())
+
+    /** Zero all frecency stats (Settings > App Drawer & Search > Reset Frecency Stats). */
+    @Query("UPDATE app_index SET launchCount = 0, lastLaunchMs = 0")
+    suspend fun resetFrecency()
 }

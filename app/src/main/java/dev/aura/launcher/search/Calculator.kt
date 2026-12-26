@@ -32,6 +32,55 @@ object Calculator {
         }
     }
 
+    // Unit pairs for the offline micro-utility row: canonical unit -> aliases.
+    private val UNIT_ALIASES = mapOf(
+        "km" to listOf("km", "kilometer", "kilometers", "kilometre", "kilometres"),
+        "mi" to listOf("mi", "mile", "miles"),
+        "c" to listOf("c", "celsius", "centigrade"),
+        "f" to listOf("f", "fahrenheit"),
+        "kg" to listOf("kg", "kilogram", "kilograms"),
+        "lb" to listOf("lb", "lbs", "pound", "pounds"),
+        "gb" to listOf("gb", "gigabyte", "gigabytes"),
+        "mb" to listOf("mb", "megabyte", "megabytes")
+    )
+    private val UNIT_LABELS = mapOf(
+        "km" to "km", "mi" to "mi", "c" to "°C", "f" to "°F",
+        "kg" to "kg", "lb" to "lb", "gb" to "GB", "mb" to "MB"
+    )
+    private val UNIT_PAIRS = listOf("km" to "mi", "c" to "f", "kg" to "lb", "gb" to "mb")
+    private val UNIT_PATTERN = Regex(
+        """^\s*(-?\d+(?:\.\d+)?)\s*°?\s*([a-z]+)\s*(?:(?:to|in|=)\s*°?\s*([a-z]+)\s*)?$"""
+    )
+
+    /**
+     * Converts a simple unit query, e.g. "10 km to mi" -> "6.213711 mi",
+     * "100 c" -> "212 °F" (the pair's other unit when no target is given).
+     * Returns null for anything that is not a value in a known unit pair.
+     */
+    fun convert(input: String): String? {
+        val match = UNIT_PATTERN.matchEntire(input.trim().lowercase()) ?: return null
+        val value = match.groupValues[1].toDoubleOrNull() ?: return null
+        val from = UNIT_ALIASES.entries.firstOrNull { it.value.contains(match.groupValues[2]) }?.key
+            ?: return null
+        val pair = UNIT_PAIRS.firstOrNull { from in it } ?: return null
+        val other = if (pair.first == from) pair.second else pair.first
+        val targetText = match.groupValues[3]
+        val target = if (targetText.isEmpty()) {
+            other
+        } else {
+            UNIT_ALIASES.entries.firstOrNull { it.value.contains(targetText) }?.key ?: return null
+        }
+        if (target == from || target != other) return null
+        val converted = when (pair) {
+            "km" to "mi" -> if (from == "km") value / 1.609344 else value * 1.609344
+            "c" to "f" -> if (from == "c") value * 9.0 / 5.0 + 32.0 else (value - 32.0) * 5.0 / 9.0
+            "kg" to "lb" -> if (from == "kg") value * 2.20462262185 else value / 2.20462262185
+            else -> if (from == "gb") value * 1024.0 else value / 1024.0
+        }
+        if (!converted.isFinite()) return null
+        return "${format(converted)} ${UNIT_LABELS.getValue(target)}"
+    }
+
     /** Formats a result without floating-point noise: 43.2, not 43.199999999999996. */
     fun format(value: Double): String {
         if (value % 1.0 == 0.0 && kotlin.math.abs(value) < 1e15) {

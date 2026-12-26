@@ -2,6 +2,7 @@ package dev.aura.launcher.ui.widgets
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,13 +42,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,16 +77,37 @@ fun WidgetDashboardScreen(
 
     // Provider info comes from a binder call, so it is read off the main thread.
     // Composition only reads the finished map, instead of querying on every frame.
-    val infos by produceState<Map<Int, AppWidgetProviderInfo>>(emptyMap(), state.widgetIds) {
+    // The display label is resolved in the same IO pass, so the long-press
+    // menu never calls PackageManager during composition either.
+    // (Handoff §7 prefers this pre-resolution in AuraViewModel; until the
+    // ViewModel exposes a resolved WidgetSlotUi list, this is the async home.)
+    val infos by produceState<Map<Int, Pair<AppWidgetProviderInfo, String>>>(emptyMap(), state.widgetIds) {
         value = withContext(Dispatchers.IO) {
             val manager = AppWidgetManager.getInstance(context)
             state.widgetIds.mapNotNull { id ->
-                runCatching { manager.getAppWidgetInfo(id) }.getOrNull()?.let { id to it }
+                runCatching { manager.getAppWidgetInfo(id) }.getOrNull()?.let { info ->
+                    val label = runCatching { info.loadLabel(context.packageManager)?.toString().orEmpty() }
+                        .getOrDefault("")
+                    id to (info to label)
+                }
             }.toMap()
         }
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    // Display order for Reorder. AuraViewModel/AuraSettings expose no reorder
+    // event yet (only AddWidget/RemoveWidget), so moves apply to this session
+    // list only; a new VM list (add/remove) re-syncs it. Persisting needs a
+    // ReorderWidgets event + SettingsRepository setter (cross-file dep).
+    var displayedIds by remember { mutableStateOf(state.widgetIds) }
+    LaunchedEffect(state.widgetIds) { displayedIds = state.widgetIds }
+
+    // Transparent so the wallpaper/scrim from MainScreen shows through the
+    // shelf (handoff §3.3); content color stays pinned for legibility.
+    Surface(
+        modifier      = Modifier.fillMaxSize(),
+        color         = Color.Transparent,
+        contentColor  = MaterialTheme.colorScheme.onBackground
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
@@ -87,26 +118,56 @@ fun WidgetDashboardScreen(
                     .padding(bottom = 100.dp)
             ) {
                 Text(
+                    "−1 Aura Shelf",
+                    style    = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color    = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+                Text(
                     "Widgets",
                     style    = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
 
-                if (state.widgetIds.isEmpty() || host == null) {
+                if (displayedIds.isEmpty() || host == null) {
                     WidgetEmptyState(onAdd = onAddWidget)
                 } else {
-                    state.widgetIds.forEach { widgetId ->
-                        val info = infos[widgetId]
-                        if (info != null) {
-                            HostedWidget(
-                                widgetId = widgetId,
-                                info     = info,
-                                onRemove = {
-                                    runCatching { host.deleteAppWidgetId(widgetId) }
-                                    onEvent(AuraEvent.RemoveWidget(widgetId))
-                                }
-                            )
-                            Spacer(Modifier.height(12.dp))
+                    displayedIds.forEachIndexed { index, widgetId ->
+                        // Keyed by widget id so per-widget state (height, menu)
+                        // follows the widget when the list is reordered.
+                        key(widgetId) {
+                            val resolved = infos[widgetId]
+                            if (resolved != null) {
+                                val (info, label) = resolved
+                                HostedWidget(
+                                    widgetId = widgetId,
+                                    info     = info,
+                                    label    = label,
+                                    isFirst  = index == 0,
+                                    isLast   = index == displayedIds.lastIndex,
+                                    onMoveUp = {
+                                        val i = displayedIds.indexOf(widgetId)
+                                        if (i > 0) {
+                                            displayedIds = displayedIds.toMutableList().also { list ->
+                                                val swap = list[i - 1]; list[i - 1] = list[i]; list[i] = swap
+                                            }
+                                        }
+                                    },
+                                    onMoveDown = {
+                                        val i = displayedIds.indexOf(widgetId)
+                                        if (i in 0 until displayedIds.lastIndex) {
+                                            displayedIds = displayedIds.toMutableList().also { list ->
+                                                val swap = list[i + 1]; list[i + 1] = list[i]; list[i] = swap
+                                            }
+                                        }
+                                    },
+                                    onRemove = {
+                                        runCatching { host.deleteAppWidgetId(widgetId) }
+                                        onEvent(AuraEvent.RemoveWidget(widgetId))
+                                    }
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
                         }
                     }
                 }
@@ -129,9 +190,14 @@ fun WidgetDashboardScreen(
 
 @Composable
 private fun HostedWidget(
-    widgetId: Int,
-    info:     AppWidgetProviderInfo,
-    onRemove: () -> Unit
+    widgetId:   Int,
+    info:       AppWidgetProviderInfo,
+    label:      String,
+    isFirst:    Boolean,
+    isLast:     Boolean,
+    onMoveUp:   () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove:   () -> Unit
 ) {
     val host    = LocalWidgetHost.current ?: return
     val context = LocalContext.current
@@ -139,6 +205,30 @@ private fun HostedWidget(
     var showMenu         by remember { mutableStateOf(false) }
     var showRemoveDialog by remember { mutableStateOf(false) }
     val minHeight = info.minHeight.coerceIn(80, 400)
+
+    // Allocated height, adjustable from the long-press menu (Resize). The
+    // provider is told the real size via updateAppWidgetSize below instead
+    // of being left at its minimum. Per-widget size persistence needs a
+    // ViewModel/settings dep (session-only for now, keyed by widget id).
+    val resizeFloorDp = minHeight.toFloat()
+    val resizeCeilDp  = 400f.coerceAtLeast(resizeFloorDp)
+    var heightDp by remember(widgetId) { mutableFloatStateOf(minHeight.toFloat()) }
+    val availableWidthDp = (LocalConfiguration.current.screenWidthDp - 48).coerceAtLeast(110)
+    LaunchedEffect(widgetId, heightDp, availableWidthDp) {
+        // updateAppWidgetSize exists from API 31; below it the local height
+        // still applies. Tells the provider the card's real allocated size.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                AppWidgetManager.getInstance(context).updateAppWidgetSize(
+                    widgetId,
+                    info.minWidth.coerceIn(110, availableWidthDp),
+                    heightDp.toInt(),
+                    availableWidthDp,
+                    heightDp.toInt()
+                )
+            }
+        }
+    }
 
     if (createFailed) {
         WidgetErrorCard(onRemove = onRemove)
@@ -172,7 +262,7 @@ private fun HostedWidget(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(minHeight.dp)
+                    .height(heightDp.dp)
                     .padding(8.dp)
             )
         }
@@ -193,33 +283,58 @@ private fun HostedWidget(
         }
     }
 
+    // Long-press menu (handoff §4): Remove / Reorder / Resize. No permanent
+    // delete badge on the card; this sheet is the only place actions live.
     if (showMenu) {
         ModalBottomSheet(onDismissRequest = { showMenu = false }) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Text(
-                    text     = info.loadLabel(context.packageManager)?.toString().orEmpty(),
+                    text     = label,
                     style    = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showMenu = false; showRemoveDialog = true }
-                        .padding(horizontal = 12.dp, vertical = 16.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        "Remove widget",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
+                WidgetMenuRow(
+                    icon     = Icons.Default.Delete,
+                    text     = "Remove widget",
+                    tint     = MaterialTheme.colorScheme.error,
+                    onClick  = { showMenu = false; showRemoveDialog = true }
+                )
+                WidgetMenuRow(
+                    icon     = Icons.Default.KeyboardArrowUp,
+                    text     = "Move up",
+                    enabled  = !isFirst,
+                    onClick  = { showMenu = false; onMoveUp() }
+                )
+                WidgetMenuRow(
+                    icon     = Icons.Default.KeyboardArrowDown,
+                    text     = "Move down",
+                    enabled  = !isLast,
+                    onClick  = { showMenu = false; onMoveDown() }
+                )
+                Text(
+                    text     = "Resize · ${heightDp.toInt()}dp",
+                    style    = MaterialTheme.typography.labelMedium,
+                    color    = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+                WidgetMenuRow(
+                    icon     = Icons.Default.Remove,
+                    text     = "Smaller",
+                    enabled  = heightDp > resizeFloorDp,
+                    onClick  = {
+                        showMenu = false
+                        heightDp = (heightDp - 80f).coerceAtLeast(resizeFloorDp)
+                    }
+                )
+                WidgetMenuRow(
+                    icon     = Icons.Default.Add,
+                    text     = "Larger",
+                    enabled  = heightDp < resizeCeilDp,
+                    onClick  = {
+                        showMenu = false
+                        heightDp = (heightDp + 80f).coerceAtMost(resizeCeilDp)
+                    }
+                )
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -229,7 +344,7 @@ private fun HostedWidget(
         AlertDialog(
             onDismissRequest = { showRemoveDialog = false },
             title            = { Text("Remove widget?") },
-            text             = { Text("This widget will be removed from your dashboard.") },
+            text             = { Text("This widget will be removed from your shelf.") },
             confirmButton    = {
                 TextButton(onClick = { showRemoveDialog = false; onRemove() }) { Text("Remove") }
             },
@@ -237,6 +352,28 @@ private fun HostedWidget(
                 TextButton(onClick = { showRemoveDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun WidgetMenuRow(
+    icon:    ImageVector,
+    text:    String,
+    tint:    Color = MaterialTheme.colorScheme.onSurface,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val rowColor = if (enabled) tint else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 16.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = rowColor)
+        Spacer(Modifier.width(16.dp))
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = rowColor)
     }
 }
 
@@ -300,7 +437,7 @@ private fun WidgetEmptyState(onAdd: () -> Unit) {
             Text("No widgets yet",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
             Spacer(Modifier.height(8.dp))
-            Text("Tap + to add widgets to your dashboard.",
+            Text("Tap + to add widgets to your shelf.",
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = MaterialTheme.colorScheme.onSurfaceVariant))
             Spacer(Modifier.height(20.dp))

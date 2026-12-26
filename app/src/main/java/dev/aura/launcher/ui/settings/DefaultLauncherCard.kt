@@ -35,6 +35,10 @@ import androidx.lifecycle.LifecycleEventObserver
 object DefaultLauncherSupport {
 
     fun isDefaultHome(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val roles = context.getSystemService(RoleManager::class.java)
+            if (roles?.isRoleHeld(RoleManager.ROLE_HOME) == true) return true
+        }
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val resolved = if (Build.VERSION.SDK_INT >= 33) {
             context.packageManager.resolveActivity(
@@ -63,7 +67,18 @@ object DefaultLauncherSupport {
                 return roles.createRequestRoleIntent(RoleManager.ROLE_HOME)
             }
         }
-        return Intent(Settings.ACTION_HOME_SETTINGS)
+        val homeSettings = Intent(Settings.ACTION_HOME_SETTINGS)
+        val resolves = if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.resolveActivity(
+                homeSettings,
+                PackageManager.ResolveInfoFlags.of(0L)
+            ) != null
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.resolveActivity(homeSettings, 0) != null
+        }
+        return if (resolves) homeSettings
+        else Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
     }
 }
 

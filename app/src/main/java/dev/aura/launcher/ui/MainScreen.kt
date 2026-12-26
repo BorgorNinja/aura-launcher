@@ -138,6 +138,18 @@ fun MainScreen(
     val currentTab      by rememberUpdatedState(state.selectedTab)
     val currentQuery    by rememberUpdatedState(state.searchQuery)
     val swipeDownAction by rememberUpdatedState(state.settings.swipeDownAction)
+    val shelfEnabledNow by rememberUpdatedState(state.settings.shelfEnabled)
+
+    // Where back from Settings should land: the page Settings was opened from
+    // (Home, the -1 shelf, or the drawer), not always Home. Settings only
+    // overwrites selectedTab, so the origin is remembered here last time a
+    // non-SETTINGS tab was showing.
+    var tabBeforeSettings by remember { mutableStateOf(NavigationTab.HOME) }
+    LaunchedEffect(state.selectedTab) {
+        if (state.selectedTab != NavigationTab.SETTINGS) {
+            tabBeforeSettings = state.selectedTab
+        }
+    }
 
     // Fractional drawer position: 1 = drawer fully up, 0 = Home. Guards against the
     // offset not being measured yet (NaN) on the first frame.
@@ -187,9 +199,11 @@ fun MainScreen(
     }
 
     // Keep the pager in step with tab changes that come from elsewhere.
+    // A disabled shelf (AuraSettings.shelfEnabled) is unreachable, so a
+    // WIDGETS route falls back to Home instead of the shelf page.
     LaunchedEffect(state.selectedTab) {
         val target = when (state.selectedTab) {
-            NavigationTab.WIDGETS -> SHELF_PAGE
+            NavigationTab.WIDGETS -> if (state.settings.shelfEnabled) SHELF_PAGE else HOME_PAGE
             NavigationTab.HOME    -> HOME_PAGE
             else                  -> null
         }
@@ -198,10 +212,25 @@ fun MainScreen(
         }
     }
 
-    // A settled page swipe is reported back as a tab change.
+    // Turning the shelf off while it is showing returns to Home. The pager
+    // keeps a static 2-page count (page indices never shift under
+    // rememberPagerState); the shelf page is emptied and locked below.
+    LaunchedEffect(state.settings.shelfEnabled) {
+        if (!state.settings.shelfEnabled && pagerState.currentPage == SHELF_PAGE) {
+            pagerState.animateScrollToPage(HOME_PAGE)
+            if (currentTab == NavigationTab.WIDGETS) {
+                onEvent(AuraEvent.SelectTab(NavigationTab.HOME))
+            }
+        }
+    }
+
+    // A settled page swipe is reported back as a tab change. The shelf page
+    // only counts as WIDGETS while the shelf is enabled (see above).
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            onEvent(AuraEvent.SelectTab(if (page == SHELF_PAGE) NavigationTab.WIDGETS else NavigationTab.HOME))
+            onEvent(AuraEvent.SelectTab(
+                if (page == SHELF_PAGE && shelfEnabledNow) NavigationTab.WIDGETS else NavigationTab.HOME
+            ))
         }
     }
 
@@ -217,6 +246,10 @@ fun MainScreen(
             if (currentTab == NavigationTab.APPS && currentQuery.isNotBlank()) {
                 sheet.animateSheetTo(SheetValue.Drawer, offsetOf(SheetValue.Drawer))
                 onEvent(AuraEvent.ClearSearch)
+            } else if (currentTab == NavigationTab.SETTINGS) {
+                // Unwind one level: back to wherever Settings was opened from.
+                // The sheet/pager effects above animate that page back in.
+                onEvent(AuraEvent.SelectTab(tabBeforeSettings))
             } else {
                 onEvent(AuraEvent.SelectTab(NavigationTab.HOME))
             }
@@ -254,7 +287,8 @@ fun MainScreen(
 
             // Layer 0: widget shelf and Home. Home recedes as the drawer rises.
             HorizontalPager(
-                state    = pagerState,
+                state             = pagerState,
+                userScrollEnabled = state.settings.shelfEnabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -266,7 +300,13 @@ fun MainScreen(
                     }
             ) { page ->
                 when (page) {
-                    SHELF_PAGE -> WidgetDashboardScreen(state = state, onEvent = onEvent, onAddWidget = onAddWidget)
+                    // Empty page while disabled: no widget host views are
+                    // created off-screen for a shelf the user turned off.
+                    SHELF_PAGE -> if (state.settings.shelfEnabled) {
+                        WidgetDashboardScreen(state = state, onEvent = onEvent, onAddWidget = onAddWidget)
+                    } else {
+                        Box(Modifier.fillMaxSize())
+                    }
                     else       -> HomeTab(state = state, onEvent = onEvent)
                 }
             }
