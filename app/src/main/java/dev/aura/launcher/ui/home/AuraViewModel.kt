@@ -59,7 +59,7 @@ data class AuraUiState(
     // Packages with an active notification; already empty when the
     // notificationDots setting is off, so the UI needs no extra gating.
     val notifiedPackages: Set<String>    = emptySet(),
-    // Home workspace: 4 columns x 5 rows. null = empty cell.
+    // Home workspace: 3–6 configurable columns. null = empty cell.
     val homeCells:       List<HomeCell?> = List(HomeCell.CELLS) { null },
     val pendingHomeAdd:  AppInfo?        = null,
     val movingHomeIndex: Int?            = null
