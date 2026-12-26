@@ -88,6 +88,7 @@ fun HomeGrid(
                         onLongPress  = onLongPress,
                         onOpenFolder = onOpenFolder,
                         showLabels   = showLabels,
+                        iconScale    = iconScale,
                         onLongPressEmpty = onLongPressEmpty,
                         modifier     = Modifier.weight(1f).fillMaxHeight()
                     )
@@ -110,6 +111,7 @@ private fun HomeCellView(
     onLongPress:  (Int) -> Unit,
     onOpenFolder: (Int) -> Unit,
     showLabels:   Boolean,
+    iconScale:    Float = 1f,
     onLongPressEmpty: () -> Unit,
     modifier:     Modifier
 ) {
@@ -143,7 +145,7 @@ private fun HomeCellView(
             FolderIcon(cell.packages, pm, showLabels)
         } else {
             val packageName = cell.packages.first()
-            AppTile(packageName, labels[packageName].orEmpty(), pm, showLabels)
+            AppTile(packageName, labels[packageName].orEmpty(), pm, showLabels, iconScale)
         }
         if (moving) {
             Box(Modifier.matchParentSize().border(2.dp, MaterialTheme.colorScheme.primary, shape))
@@ -162,7 +164,7 @@ private fun EmptyTarget() {
 }
 
 @Composable
-private fun AppTile(packageName: String, label: String, pm: PackageManager, showLabels: Boolean = true) {
+private fun AppTile(packageName: String, label: String, pm: PackageManager, showLabels: Boolean = true, iconScale: Float = 1f) {
     val light = LocalLightWallpaper.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val icon = rememberAppIcon(packageName, pm)
