@@ -1,6 +1,7 @@
 package dev.aura.launcher.ui.home
 
-import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -51,7 +52,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +73,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.abs
 import dev.aura.launcher.BuildConfig
 import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.service.LockScreenService
@@ -77,19 +95,19 @@ import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.navigation.NavigationTab
 import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import dev.aura.launcher.util.LocalLightWallpaper
+import dev.aura.launcher.util.LightWallpaperLabel
 
 // ─── Gesture action executor ──────────────────────────────────────────────────
 
-@SuppressLint("WrongConstant")
+// Only the full flavor can open the shade, and only through the accessibility
+// service's GLOBAL_ACTION_NOTIFICATIONS. The public build has no public API for
+// it, so it does nothing there (the option is also hidden in gesture settings).
 fun expandNotificationPanel(context: Context) {
-    runCatching {
-        val service = context.getSystemService("statusbar")
-        service?.javaClass?.getMethod("expandNotificationsPanel")?.invoke(service)
-    }
+    if (BuildConfig.SPECIAL_ACCESS_FEATURES) LockScreenService.expandNotifications()
 }
 
 fun executeGestureAction(context: Context, action: String) {
@@ -123,81 +141,158 @@ fun executeGestureAction(context: Context, action: String) {
 fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
     val context         = LocalContext.current
     val settings        = state.settings
-    var dragY by remember { mutableFloatStateOf(0f) }
+    var showHomeMenu by remember { mutableStateOf(false) }
+    var openFolder by remember { mutableStateOf<Int?>(null) }
+    var showStyleSheet by remember { mutableStateOf(false) }
     val inPlacementMode = state.pendingDockAdd != null
 
     BackHandler(enabled = inPlacementMode) { onEvent(AuraEvent.CancelDockAdd) }
+    BackHandler(enabled = state.pendingHomeAdd != null || state.movingHomeIndex != null) {
+        onEvent(AuraEvent.CancelHomeEdit)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput("swipe") {
-                detectVerticalDragGestures(
-                    onDragStart    = { dragY = 0f },
-                    onDragEnd      = {
-                        when {
-                            dragY < -80f -> onEvent(AuraEvent.SelectTab(NavigationTab.APPS))
-                            dragY > 80f  -> executeGestureAction(context, settings.swipeDownAction)
-                        }
-                        dragY = 0f
-                    },
-                    onVerticalDrag = { _, delta -> dragY += delta }
-                )
-            }
             .pointerInput("doubletap") {
+                // Swipes are handled by the shell (MainScreen), so only taps live here.
                 detectTapGestures(
-                    onDoubleTap = { executeGestureAction(context, settings.doubleTapAction) }
+                    onDoubleTap = { executeGestureAction(context, settings.doubleTapAction) },
+                    onLongPress = { if (!inPlacementMode) showHomeMenu = true }
                 )
             }
     ) {
         Column(
-            modifier            = Modifier.fillMaxSize().statusBarsPadding(),
+            modifier            = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(12.dp))
-
-            if (!inPlacementMode) {
-                SearchPill(
-                    onClick  = { onEvent(AuraEvent.SelectTab(NavigationTab.APPS)) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+            // Aura Glance: time and date, top left.
+            if (state.settings.showGlance) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    AuraGlance()
+                }
             }
-
-            Spacer(Modifier.weight(1f))
 
             if (inPlacementMode) {
                 PlacementBanner(appName = state.pendingDockAdd?.label ?: "")
-                Spacer(Modifier.height(12.dp))
-            } else {
-                ClockBlock()
+                Spacer(Modifier.height(8.dp))
+            }
+            if (state.pendingHomeAdd != null) {
+                HomeEditBanner(
+                    text     = "Tap a spot for ${state.pendingHomeAdd?.label.orEmpty()}",
+                    onCancel = { onEvent(AuraEvent.CancelHomeEdit) }
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            state.movingHomeIndex?.let { moving ->
+                HomeEditBanner(
+                    text           = "Tap a spot to move it",
+                    onCancel       = { onEvent(AuraEvent.CancelHomeEdit) },
+                    secondaryLabel = "Remove",
+                    onSecondary    = { onEvent(AuraEvent.RemoveHomeCell(moving)) }
+                )
+                Spacer(Modifier.height(8.dp))
             }
 
-            Spacer(Modifier.weight(1f))
+            HomeGrid(
+                cells        = state.homeCells,
+                apps         = state.apps,
+                pm           = context.packageManager,
+                editing      = state.pendingHomeAdd != null || state.movingHomeIndex != null,
+                movingIndex  = state.movingHomeIndex,
+                onTap        = { onEvent(AuraEvent.TapHomeCell(it)) },
+                onLaunch     = { onEvent(AuraEvent.Launch(it)) },
+                onLongPress  = { onEvent(AuraEvent.BeginMoveHome(it)) },
+                onOpenFolder = { openFolder = it },
+                modifier     = Modifier.weight(1f).fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
 
-            val group = state.settings.activeDockGroup.coerceIn(0, 2)
-            val startIdx = group * 4
-            val visibleSlots = if (state.dockSlots.size >= startIdx + 4) {
-                state.dockSlots.subList(startIdx, startIdx + 4)
-            } else {
-                state.dockSlots.take(4)
-            }
+            val group = state.settings.activeDockGroup.coerceIn(0, DOCK_GROUPS - 1)
 
-            // Hoist PackageManager here — one LocalContext.current lookup for
-            // all dock slots instead of one per OccupiedDockSlot composable.
+            // Hoist PackageManager here: one LocalContext lookup for every dock slot.
             val pm = LocalContext.current.packageManager
             DockRow(
-                slots                 = visibleSlots,
+                slots                 = state.dockSlots,
                 activeGroup           = group,
                 pendingAdd            = state.pendingDockAdd,
                 notifiedPackages      = state.notifiedPackages,
                 pm                    = pm,
                 onLaunch              = { onEvent(AuraEvent.Launch(it)) },
-                onRemoveFromDock      = { slotInGroup -> onEvent(AuraEvent.RemoveFromDock(startIdx + slotInGroup)) },
+                onRemoveFromDock      = { absIndex -> onEvent(AuraEvent.RemoveFromDock(absIndex)) },
                 onSlotTap             = { slotInGroup -> onEvent(AuraEvent.PlaceDockApp(slotInGroup)) },
                 onRotateGroup         = { delta -> onEvent(AuraEvent.RotateDockGroup(delta)) },
                 onLongPressBackground = { onEvent(AuraEvent.PickWallpaper) }
             )
+
+            // Search sits under the dock, within thumb reach.
+            if (!inPlacementMode) {
+                Spacer(Modifier.height(12.dp))
+                SearchPill(
+                    onClick  = { onEvent(AuraEvent.SelectTab(NavigationTab.APPS)) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
         }
+
+        openFolder?.let { index ->
+            state.homeCells.getOrNull(index)?.takeIf { it.isFolder }?.let { cell ->
+                FolderSheet(
+                    cell      = cell,
+                    apps      = state.apps,
+                    pm        = context.packageManager,
+                    onDismiss = { openFolder = null },
+                    onLaunch  = { pkg -> openFolder = null; onEvent(AuraEvent.Launch(pkg)) },
+                    onRemove  = { pkg -> onEvent(AuraEvent.RemoveFromFolder(index, pkg)) }
+                )
+            }
+        }
+        if (showStyleSheet) {
+            StyleSheet(state = state, onEvent = onEvent, onDismiss = { showStyleSheet = false })
+        }
+
+        if (showHomeMenu) {
+            HomeActionSheet(
+                onDismiss    = { showHomeMenu = false },
+                onCustomize = { showHomeMenu = false; showStyleSheet = true },
+                onWidgets    = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.WIDGETS)) },
+                onSettings   = { showHomeMenu = false; onEvent(AuraEvent.SelectTab(NavigationTab.SETTINGS)) }
+            )
+        }
+    }
+}
+
+/** Opened by a long-press on empty Home. Holds the actions that used to live on the nav bar. */
+@Composable
+private fun HomeActionSheet(
+    onDismiss:   () -> Unit,
+    onCustomize: () -> Unit,
+    onWidgets:   () -> Unit,
+    onSettings:  () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            SheetRow(Icons.Default.Palette,  "Customize look", onCustomize)
+            SheetRow(Icons.Default.Widgets,  "Widgets",          onWidgets)
+            SheetRow(Icons.Default.Settings, "Launcher settings", onSettings)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -252,7 +347,7 @@ private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text  = "Search apps & web",
+                text  = "Search apps & shortcuts",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -263,80 +358,111 @@ private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
 // ─── Clock ────────────────────────────────────────────────────────────────────
 
 /**
- * Live clock that updates every second.
- *
- * The `time` and `date` formatters are created once and reused — SimpleDateFormat
- * construction is non-trivial (locale data lookup). The `LaunchedEffect(Unit)`
- * coroutine runs for the lifetime of this composable; `delay(1_000)` yields the
- * thread rather than spinning. Only `ClockBlock` recomposes each tick — the rest
- * of HomeTab is unaffected because the mutableStateOf is scoped here.
+ * Aura Glance: time and date at the top left. It redraws on the system's minute tick and
+ * on time or timezone changes, so there is no polling loop. Formatters are created once per
+ * composition, because building locale data on every update is expensive.
  */
 @Composable
-private fun ClockBlock() {
+private fun AuraGlance() {
+    val context = LocalContext.current
     var now by remember { mutableStateOf(Date()) }
 
-    // Tick every second. LaunchedEffect(Unit) means this runs once and lives
-    // as long as ClockBlock is in the composition.
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000L)
-            now = Date()
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                now = Date()
+            }
         }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
     }
 
-    // Formatters are heavy; create once and reuse on each tick.
-    val timeFmt = remember { SimpleDateFormat("HH:mm",       Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateFmt = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
+    val glanceColor = if (LocalLightWallpaper.current) LightWallpaperLabel else MaterialTheme.colorScheme.onBackground
+    val shadow  = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 4f)
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(horizontalAlignment = Alignment.Start) {
         Text(
             text  = timeFmt.format(now),
-            style = MaterialTheme.typography.displayLarge.copy(
-                fontWeight = FontWeight.Light, fontSize = 80.sp, color = MaterialTheme.colorScheme.onBackground
+            style = MaterialTheme.typography.displaySmall.copy(
+                fontWeight = FontWeight.Light,
+                color      = glanceColor,
+                shadow     = shadow
             )
         )
         Text(
             text  = dateFmt.format(now),
-            style = MaterialTheme.typography.titleMedium.copy(
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f)
+            style = MaterialTheme.typography.titleSmall.copy(
+                color  = glanceColor.copy(alpha = 0.72f),
+                shadow = shadow
             )
         )
     }
 }
 
-// ─── Dock row ─────────────────────────────────────────────────────────────────
+private const val DOCK_GROUPS = 3
+private const val DOCK_SLOTS_PER_GROUP = 4
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Keeps dock drags inside the dock. The dock consumes whatever horizontal movement
+ * its own pager leaves over, so swiping the dock never flips the Home pager. Vertical
+ * movement is passed up, so a swipe up still reaches the drawer.
+ */
+private val DockHorizontalLock = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+        Offset(available.x, 0f)
+}
+
+/**
+ * The dock: a detached glass capsule holding three groups of four slots. Each
+ * group is one page. The pager follows the active group from settings, and a
+ * settled swipe rotates the group.
+ */
 @Composable
 private fun DockRow(
-    slots:                 List<AppInfo?>,
+    slots:                 List<AppInfo?>,   // all 12 slots: three groups of four
     activeGroup:           Int,
     pendingAdd:            AppInfo?,
     notifiedPackages:      Set<String>,
     pm:                    PackageManager,
     onLaunch:              (String) -> Unit,
-    onRemoveFromDock:      (Int) -> Unit,
-    onSlotTap:             (Int) -> Unit,
+    onRemoveFromDock:      (Int) -> Unit,    // absolute slot index
+    onSlotTap:             (Int) -> Unit,    // slot index within the group being placed into
     onRotateGroup:         (Int) -> Unit,
     onLongPressBackground: () -> Unit
 ) {
-    var dragX by remember { mutableFloatStateOf(0f) }
+    val dockPager = rememberPagerState(initialPage = activeGroup.coerceIn(0, DOCK_GROUPS - 1)) { DOCK_GROUPS }
+
+    LaunchedEffect(activeGroup) {
+        if (!dockPager.isScrollInProgress && dockPager.currentPage != activeGroup) {
+            dockPager.animateScrollToPage(activeGroup)
+        }
+    }
+    LaunchedEffect(dockPager) {
+        snapshotFlow { dockPager.settledPage }.collect { page ->
+            if (page != activeGroup) onRotateGroup(page - activeGroup)
+        }
+    }
+
+    // Dots appear only when there is more than one group to move between.
+    val populatedGroups = (0 until DOCK_GROUPS).count { group ->
+        (0 until DOCK_SLOTS_PER_GROUP).any { slot ->
+            slots.getOrNull(group * DOCK_SLOTS_PER_GROUP + slot) != null
+        }
+    }
+    val showDots = populatedGroups > 1 || activeGroup != 0
 
     GlassSurface(
-        shape    = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape    = RoundedCornerShape(28.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput("dock_drag") {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragX = 0f },
-                    onDragEnd   = {
-                        if (dragX < -40f) onRotateGroup(1)
-                        else if (dragX > 40f) onRotateGroup(-1)
-                        dragX = 0f
-                    },
-                    onHorizontalDrag = { _, delta -> dragX += delta }
-                )
-            }
+            .nestedScroll(DockHorizontalLock)
             .combinedClickable(
                 onClick     = {},
                 onLongClick = if (pendingAdd == null) onLongPressBackground else null
@@ -346,55 +472,70 @@ private fun DockRow(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier            = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
-                .padding(bottom = 72.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            // Group dots (3 pages)
-            Row(
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment     = Alignment.CenterVertically,
-                modifier              = Modifier.padding(bottom = 8.dp)
-            ) {
-                for (i in 0 until 3) {
-                    val isCurrent = i == activeGroup
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .size(if (isCurrent) 6.dp else 4.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isCurrent) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            )
-                            .clickable {
-                                val delta = i - activeGroup
-                                if (delta != 0) onRotateGroup(delta)
-                            }
-                    )
+            if (showDots) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment     = Alignment.CenterVertically,
+                    modifier              = Modifier.padding(bottom = 8.dp)
+                ) {
+                    for (i in 0 until DOCK_GROUPS) {
+                        val isCurrent = i == activeGroup
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 3.dp)
+                                .size(if (isCurrent) 6.dp else 4.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isCurrent) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                )
+                                .clickable {
+                                    if (i != activeGroup) onRotateGroup(i - activeGroup)
+                                }
+                        )
+                    }
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment     = Alignment.CenterVertically,
-                modifier              = Modifier.fillMaxWidth()
-            ) {
-                slots.forEachIndexed { index, app ->
-                    if (app != null) {
-                        OccupiedDockSlot(
-                            app              = app,
-                            pm               = pm,
-                            dimmed           = pendingAdd != null,
-                            hasNotification  = app.packageName in notifiedPackages,
-                            onLaunch         = if (pendingAdd == null) { { onLaunch(app.packageName) } } else null,
-                            onRemoveFromDock = { onRemoveFromDock(index) }
-                        )
-                    } else {
-                        VacantDockSlot(
-                            highlighted = pendingAdd != null,
-                            onTap       = if (pendingAdd != null) { { onSlotTap(index) } } else null
-                        )
+            HorizontalPager(
+                state    = dockPager,
+                modifier = Modifier.fillMaxWidth()
+            ) { page ->
+                // Pages further from the centre shrink and fade, so the group in view stands out.
+                val isActive = page == activeGroup
+                Row(
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment     = Alignment.CenterVertically,
+                    modifier              = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val distance = abs((page - dockPager.currentPage) - dockPager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                            val scale = 1f - 0.12f * distance
+                            scaleX = scale
+                            scaleY = scale
+                            alpha  = 1f - 0.65f * distance
+                        }
+                ) {
+                    for (slot in 0 until DOCK_SLOTS_PER_GROUP) {
+                        val index = page * DOCK_SLOTS_PER_GROUP + slot
+                        val app   = slots.getOrNull(index)
+                        if (app != null) {
+                            OccupiedDockSlot(
+                                app              = app,
+                                pm               = pm,
+                                dimmed           = pendingAdd != null,
+                                hasNotification  = app.packageName in notifiedPackages,
+                                onLaunch         = if (pendingAdd == null && isActive) { { onLaunch(app.packageName) } } else null,
+                                onRemoveFromDock = { onRemoveFromDock(index) }
+                            )
+                        } else {
+                            VacantDockSlot(
+                                highlighted = pendingAdd != null && isActive,
+                                onTap       = if (pendingAdd != null && isActive) { { onSlotTap(slot) } } else null
+                            )
+                        }
                     }
                 }
             }
@@ -402,9 +543,6 @@ private fun DockRow(
     }
 }
 
-// ─── Occupied dock slot ───────────────────────────────────────────────────────
-
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OccupiedDockSlot(
     app:              AppInfo,
@@ -460,7 +598,8 @@ private fun OccupiedDockSlot(
             Spacer(Modifier.height(4.dp))
             Text(
                 text      = app.label,
-                style     = MaterialTheme.typography.labelSmall.copy(color = Color.White),
+                style     = MaterialTheme.typography.labelSmall.copy(color = if (LocalLightWallpaper.current) LightWallpaperLabel else Color.White,
+                        shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)),
                 maxLines  = 1,
                 overflow  = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center

@@ -83,13 +83,13 @@ val AURA_PALETTES: List<AuraPaletteEntry> = listOf(
     // Sakura — cherry blossom & soft lavender
     palette(
         "sakura", "Sakura", Color(0xFFE91E63),
-        lp = Color(0xFFE91E63), ls = Color(0xFFAB47BC), lt = Color(0xFFFF80AB),
+        lp = Color(0xFFE2165B), ls = Color(0xFFAB47BC), lt = Color(0xFFFF80AB),
         dp = Color(0xFFF48FB1), ds = Color(0xFFCE93D8), dt = Color(0xFFF8BBD9),
     ),
     // Amber — rich amber & burnt sienna
     palette(
         "amber", "Amber", Color(0xFFE65100),
-        lp = Color(0xFFE65100), ls = Color(0xFFBF360C), lt = Color(0xFFFF6F00),
+        lp = Color(0xFFCC4800), ls = Color(0xFFBF360C), lt = Color(0xFFFF6F00),
         dp = Color(0xFFFFCC80), ds = Color(0xFFFFB74D), dt = Color(0xFFFFA726),
     ),
 )

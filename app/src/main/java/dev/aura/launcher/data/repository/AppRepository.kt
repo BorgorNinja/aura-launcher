@@ -19,9 +19,6 @@ class AppRepository(context: Context) {
 
     val allApps: Flow<List<AppInfo>> = dao.observeAll()
 
-    suspend fun search(query: String): List<AppInfo> =
-        withContext(Dispatchers.IO) { dao.search(query) }
-
     fun byCategory(cat: Int): Flow<List<AppInfo>> = dao.byCategory(cat)
 
     suspend fun iconFor(packageName: String): Drawable? =

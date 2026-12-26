@@ -4,7 +4,6 @@ HSPLdev/aura/launcher/MainActivity;->onResume()V
 HSPLdev/aura/launcher/MainActivity;->onNewIntent(Landroid/content/Intent;)V
 HSPLdev/aura/launcher/data/cache/AppIndexCache;->warmAsync(Landroid/content/Context;)V
 HSPLdev/aura/launcher/data/cache/AppDatabase$Companion;->get(Landroid/content/Context;)Ldev/aura/launcher/data/cache/AppDatabase;
-HSPLdev/aura/launcher/data/cache/AppDao_Impl;->observeAll()Lkotlinx/coroutines/flow/Flow;
 HSPLdev/aura/launcher/data/repository/AppRepository;-><init>(Landroid/content/Context;)V
 HSPLdev/aura/launcher/data/repository/AppRepository;->search(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 HSPLdev/aura/launcher/data/repository/SettingsRepository;-><init>(Landroid/content/Context;)V
@@ -36,3 +35,4 @@ Ldev/aura/launcher/ui/home/AuraUiState;
 Ldev/aura/launcher/ui/navigation/NavigationTab;
 Ldev/aura/launcher/util/IconCache;
 Ldev/aura/launcher/gesture/GestureHandler;
+HSPLdev/aura/launcher/data/cache/AppDao_Impl;->observeAll()Lkotlinx/coroutines/flow/Flow;

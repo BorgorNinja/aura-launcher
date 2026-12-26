@@ -1,12 +1,7 @@
 package dev.aura.launcher.ui.drawer
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import dev.aura.launcher.ui.animation.LauncherAnimations
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -79,11 +74,25 @@ import dev.aura.launcher.ui.home.AuraUiState
 import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Settings
+import android.content.Context
+import android.content.Intent
+import dev.aura.launcher.search.SettingsShortcut
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Star
+import dev.aura.launcher.data.repository.LauncherShortcut
 
 @Composable
 fun DrawerScreen(
     state:   AuraUiState,
-    onEvent: (AuraEvent) -> Unit
+    onEvent: (AuraEvent) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val pm          = LocalContext.current.packageManager
     val displayList = if (state.isSearching) state.searchResults else state.apps
@@ -96,6 +105,7 @@ fun DrawerScreen(
             .toSortedMap()
     }
     val letters        = remember(grouped) { grouped.keys.toList() }
+    var scrubLetter by remember { mutableStateOf<Char?>(null) }
     val gridState      = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
 
@@ -121,7 +131,9 @@ fun DrawerScreen(
     }
     val dockFull = state.dockSlots.all { it != null }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Spacer(Modifier.height(8.dp))
 
@@ -137,7 +149,12 @@ fun DrawerScreen(
                         }
                     }
                 },
-                singleLine = true,
+                singleLine      = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = {
+                    keyboard?.hide()
+                    state.searchResults.firstOrNull()?.let { onEvent(AuraEvent.Launch(it.packageName)) }
+                }),
                 shape      = RoundedCornerShape(50),
                 colors     = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor   = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -166,6 +183,37 @@ fun DrawerScreen(
                     modifier              = Modifier.fillMaxSize()
                 ) {
                     if (state.isSearching) {
+                        state.calculatorAnswer?.let { answer ->
+                            item(
+                                key         = "calculator",
+                                span        = { GridItemSpan(maxLineSpan) },
+                                contentType = "calculator"
+                            ) {
+                                Text(
+                                    text     = "= $answer",
+                                    style    = MaterialTheme.typography.headlineSmall,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+                        state.shortcutResults.forEach { shortcut ->
+                            item(
+                                key         = "shortcut_${shortcut.action}",
+                                span        = { GridItemSpan(maxLineSpan) },
+                                contentType = "shortcut"
+                            ) {
+                                ShortcutRow(shortcut)
+                            }
+                        }
+                        state.launcherShortcuts.forEach { shortcut ->
+                            item(
+                                key         = "launcher_${shortcut.packageName}_${shortcut.id}",
+                                span        = { GridItemSpan(maxLineSpan) },
+                                contentType = "launcher_shortcut"
+                            ) {
+                                LauncherShortcutRow(shortcut) { onEvent(AuraEvent.LaunchShortcut(shortcut)) }
+                            }
+                        }
                         items(
                             items       = displayList,
                             key         = { it.packageName },
@@ -180,6 +228,7 @@ fun DrawerScreen(
                                 onUninstall = { onEvent(AuraEvent.Uninstall(app.packageName)) },
                                 onAppInfo   = { onEvent(AuraEvent.ShowAppInfo(app.packageName)) },
                                 onAddToDock = { onEvent(AuraEvent.StartDockAdd(app)) },
+                                onAddToHome = { onEvent(AuraEvent.StartHomeAdd(app)) },
                                 hasNotification = app.packageName in state.notifiedPackages
                             )
                         }
@@ -187,7 +236,8 @@ fun DrawerScreen(
                         grouped.forEach { (letter, apps) ->
                             item(
                                 key  = "header_$letter",
-                                span = { GridItemSpan(maxLineSpan) }
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "header"
                             ) {
                                 Text(
                                     text     = letter.toString(),
@@ -216,10 +266,30 @@ fun DrawerScreen(
                                     onUninstall = { onEvent(AuraEvent.Uninstall(app.packageName)) },
                                     onAppInfo   = { onEvent(AuraEvent.ShowAppInfo(app.packageName)) },
                                     onAddToDock = { onEvent(AuraEvent.StartDockAdd(app)) },
+                                    onAddToHome = { onEvent(AuraEvent.StartHomeAdd(app)) },
                                     hasNotification = app.packageName in state.notifiedPackages
                                 )
                             }
                         }
+                    }
+                }
+
+                // Preview bubble while the index is dragged.
+                scrubLetter?.let { letter ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 40.dp)
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Text(
+                            text  = letter.toString(),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     }
                 }
 
@@ -237,14 +307,18 @@ fun DrawerScreen(
                                         val fraction = (offset.y / size.height).coerceIn(0f, 1f)
                                         val idx = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
                                         val pos = letterPositions[letters[idx]] ?: return@detectVerticalDragGestures
+                                        scrubLetter = letters[idx]
                                         coroutineScope.launch { gridState.scrollToItem(pos) }
                                     },
                                     onVerticalDrag = { change, _ ->
                                         val fraction = (change.position.y / size.height).coerceIn(0f, 1f)
                                         val idx = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
                                         val pos = letterPositions[letters[idx]] ?: return@detectVerticalDragGestures
+                                        scrubLetter = letters[idx]
                                         coroutineScope.launch { gridState.scrollToItem(pos) }
-                                    }
+                                    },
+                                    onDragEnd = { scrubLetter = null },
+                                    onDragCancel = { scrubLetter = null }
                                 )
                             }
                             .pointerInput(letterPositions) {
@@ -294,6 +368,7 @@ fun AppGridItem(
     onUninstall: () -> Unit,
     onAppInfo:   () -> Unit,
     onAddToDock: () -> Unit,
+    onAddToHome: () -> Unit,
     hasNotification: Boolean = false
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -333,23 +408,14 @@ fun AppGridItem(
                         modifier           = Modifier.size(52.dp)
                     )
                 } else {
-                    // Animated shimmer placeholder while the icon loads.
-                    val shimmerTransition = rememberInfiniteTransition(label = "shimmer")
-                    val shimmerAlpha by shimmerTransition.animateFloat(
-                        initialValue  = 0.25f,
-                        targetValue   = 0.55f,
-                        animationSpec = infiniteRepeatable(
-                            animation  = tween(700, easing = LinearEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "shimmer_alpha"
-                    )
+                    // Static placeholder while the icon loads. A per-tile infinite animation
+                    // ran on every visible item, which costs frames at 120Hz.
                     Box(
                         modifier = Modifier
                             .size(52.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = shimmerAlpha)
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                             )
                     )
                 }
@@ -392,6 +458,49 @@ fun AppGridItem(
                     onClick     = { menuExpanded = false; onAddToDock() }
                 )
             }
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Default.Home, null, modifier = Modifier.size(18.dp)) },
+                text        = { Text("Add to Home") },
+                onClick     = { menuExpanded = false; onAddToHome() }
+            )
         }
+    }
+}
+
+@Composable
+private fun ShortcutRow(shortcut: SettingsShortcut) {
+    val context = LocalContext.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { launchSettingsShortcut(context, shortcut.action) }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Icon(Icons.Default.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Text("Open ${shortcut.title}", style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** Opens a system settings page. A device without that page is ignored instead of crashing. */
+private fun launchSettingsShortcut(context: Context, action: String) {
+    runCatching {
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@Composable
+private fun LauncherShortcutRow(shortcut: LauncherShortcut, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Text(shortcut.label, style = MaterialTheme.typography.bodyLarge)
     }
 }

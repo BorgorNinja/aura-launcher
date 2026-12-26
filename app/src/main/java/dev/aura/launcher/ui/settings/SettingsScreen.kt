@@ -69,6 +69,8 @@ import dev.aura.launcher.ui.home.AuraUiState
 import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.theme.AURA_PALETTES
 import dev.aura.launcher.update.AppUpdaterCard
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
 
 @Composable
 fun SettingsScreen(
@@ -236,6 +238,8 @@ private fun SettingsContent(
             Spacer(Modifier.height(24.dp))
 
             // ── APPEARANCE ────────────────────────────────────────────────────
+            DefaultLauncherCard()
+            Spacer(Modifier.height(8.dp))
             SectionHeader("APPEARANCE")
 
             SettingsGroup {
@@ -410,6 +414,32 @@ private fun SettingsContent(
             Spacer(Modifier.height(16.dp))
 
             // ── SYSTEM ────────────────────────────────────────────────────────
+            SectionHeader("HOME & SEARCH")
+
+            SettingsGroup {
+                SettingsRowToggle(
+                    icon     = Icons.Default.Home,
+                    title    = "Aura Glance",
+                    subtitle = "Time and date at the top of Home",
+                    checked  = state.settings.showGlance,
+                    onToggle = { onEvent(AuraEvent.SetShowGlance(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Palette,
+                    title    = "Wallpaper scrim",
+                    subtitle = "Soft tint behind Home for label contrast",
+                    checked  = state.settings.wallpaperScrim,
+                    onToggle = { onEvent(AuraEvent.SetWallpaperScrim(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Search,
+                    title    = "Search shortcuts",
+                    subtitle = "Settings pages and app shortcuts in search",
+                    checked  = state.settings.searchShortcuts,
+                    onToggle = { onEvent(AuraEvent.SetSearchShortcuts(it)) }
+                )
+            }
+
             SectionHeader("SYSTEM")
 
             SettingsGroup {
@@ -470,7 +500,7 @@ private fun SettingsContent(
 // ── Color theme picker ────────────────────────────────────────────────────────
 
 @Composable
-private fun ColorThemePicker(
+internal fun ColorThemePicker(
     currentTheme:  String,
     onSelectTheme: (String) -> Unit
 ) {

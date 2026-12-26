@@ -75,8 +75,8 @@ fun GestureSettingsScreen(
 ) {
     val context     = LocalContext.current
     val lockEnabled = BuildConfig.SPECIAL_ACCESS_FEATURES && LockScreenService.isEnabled(context)
-    val swipeDownOptions = if (BuildConfig.SPECIAL_ACCESS_FEATURES) SWIPE_DOWN_OPTIONS else SWIPE_DOWN_OPTIONS.filterNot { it.value == "lock" }
-    val doubleTapOptions = if (BuildConfig.SPECIAL_ACCESS_FEATURES) DOUBLE_TAP_OPTIONS else DOUBLE_TAP_OPTIONS.filterNot { it.value == "lock" }
+    val swipeDownOptions = if (BuildConfig.SPECIAL_ACCESS_FEATURES) SWIPE_DOWN_OPTIONS else SWIPE_DOWN_OPTIONS.filterNot { it.value == "lock" || it.value == "notifications" }
+    val doubleTapOptions = if (BuildConfig.SPECIAL_ACCESS_FEATURES) DOUBLE_TAP_OPTIONS else DOUBLE_TAP_OPTIONS.filterNot { it.value == "lock" || it.value == "notifications" }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(

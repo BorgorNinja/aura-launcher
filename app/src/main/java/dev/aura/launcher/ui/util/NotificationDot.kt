@@ -23,7 +23,7 @@ fun BoxScope.NotificationDot() {
         modifier = Modifier
             .align(Alignment.TopEnd)
             .size(12.dp)
-            .background(MaterialTheme.colorScheme.error, CircleShape)
+            .background(MaterialTheme.colorScheme.primary, CircleShape)
             .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
     )
 }

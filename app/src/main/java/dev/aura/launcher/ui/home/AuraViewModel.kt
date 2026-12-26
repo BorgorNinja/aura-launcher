@@ -21,13 +21,18 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.flatMapLatest
+import dev.aura.launcher.search.AppSearch
+import dev.aura.launcher.search.Calculator
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.aura.launcher.data.model.HomeCell
+import dev.aura.launcher.search.SettingsShortcut
+import dev.aura.launcher.search.SettingsShortcuts
+import dev.aura.launcher.data.repository.LauncherShortcut
+import dev.aura.launcher.data.repository.ShortcutRepository
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
@@ -40,12 +45,22 @@ data class AuraUiState(
     val pendingDockAdd: AppInfo?         = null,
     val searchQuery:    String           = "",
     val searchResults:  List<AppInfo>    = emptyList(),
+    // Set when the query is arithmetic, e.g. "18% * 240" -> "43.2".
+    val calculatorAnswer: String?        = null,
+    // Settings pages that match the query, shown as shortcut rows.
+    val shortcutResults: List<SettingsShortcut> = emptyList(),
+    // App shortcuts matching the query, from LauncherApps (empty unless this app is the default Home).
+    val launcherShortcuts: List<LauncherShortcut> = emptyList(),
     val isSearching:    Boolean          = false,
     val settings:       AuraSettings     = AuraSettings(),
     val widgetIds:      List<Int>        = emptyList(),
     // Packages with an active notification; already empty when the
     // notificationDots setting is off, so the UI needs no extra gating.
-    val notifiedPackages: Set<String>    = emptySet()
+    val notifiedPackages: Set<String>    = emptySet(),
+    // Home workspace: 4 columns x 5 rows. null = empty cell.
+    val homeCells:       List<HomeCell?> = List(HomeCell.CELLS) { null },
+    val pendingHomeAdd:  AppInfo?        = null,
+    val movingHomeIndex: Int?            = null
 )
 
 // ─── Side effects ─────────────────────────────────────────────────────────────
@@ -83,12 +98,25 @@ sealed interface AuraEvent {
     data object ClearSearch                             : AuraEvent
     data object PickWallpaper                           : AuraEvent
     data object PickWidget                              : AuraEvent
+    // Home workspace
+    data class StartHomeAdd(val app: AppInfo)                              : AuraEvent
+    data class TapHomeCell(val index: Int)                                 : AuraEvent
+    data class BeginMoveHome(val index: Int)                               : AuraEvent
+    data class RemoveHomeCell(val index: Int)                              : AuraEvent
+    data class RemoveFromFolder(val index: Int, val packageName: String)   : AuraEvent
+    data object CancelHomeEdit                                             : AuraEvent
+    data class LaunchShortcut(val shortcut: LauncherShortcut)              : AuraEvent
+    data class SetShowGlance(val value: Boolean)                           : AuraEvent
+    data class SetWallpaperScrim(val value: Boolean)                       : AuraEvent
+    data class SetSearchShortcuts(val value: Boolean)                      : AuraEvent
 }
 
 // ─── ViewModel ────────────────────────────────────────────────────────────────
 
 @OptIn(FlowPreview::class)
 class AuraViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val shortcutRepo = ShortcutRepository(app)
 
     private val appRepo      = AppRepository(app)
     private val settingsRepo = SettingsRepository(app)
@@ -100,11 +128,16 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
     private val _sideEffects = MutableSharedFlow<SideEffect>(extraBufferCapacity = 1)
     val sideEffects: SharedFlow<SideEffect> = _sideEffects.asSharedFlow()
 
-    private val _query = MutableStateFlow("")
-
     init {
         appRepo.allApps.onEach { list ->
-            _state.update { it.copy(apps = list) }
+            _state.update { s ->
+                val next = s.copy(apps = list)
+                if (next.isSearching) {
+                    next.copy(searchResults = AppSearch.rank(next.searchQuery, list, System.currentTimeMillis()))
+                } else {
+                    next
+                }
+            }
             viewModelScope.launch(Dispatchers.IO) {
                 IconCache.preload(list.map { it.packageName }, pm)
             }
@@ -132,14 +165,90 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(notifiedPackages = emptySet()) }
         }
 
+        settingsRepo.homeCells.onEach { cells ->
+            _state.update { it.copy(homeCells = cells) }
+        }.launchIn(viewModelScope)
+
         settingsRepo.widgetIds.onEach { ids ->
             _state.update { it.copy(widgetIds = ids) }
         }.launchIn(viewModelScope)
 
+    }
+
+    /** Places [pkg] into cell [index]. Returns false when the cell cannot take it: a full folder, or the same app. */
+    private fun placeHomeApp(index: Int, pkg: String): Boolean {
+        val target = _state.value.homeCells.getOrNull(index)
+        val result: HomeCell = when {
+            target == null                -> HomeCell(listOf(pkg))
+            target.packages.contains(pkg) -> return false
+            target.isFolder               -> if (target.packages.size < HomeCell.FOLDER_MAX) {
+                HomeCell(target.packages + pkg)
+            } else {
+                return false
+            }
+            else                          -> HomeCell(listOf(target.packages.first(), pkg)) // two apps make a folder
+        }
+        commitHome { it[index] = result }
+        return true
+    }
+
+    /** Tapping a cell places the pending app there, or completes a move or swap. */
+    private fun handleHomeTap(index: Int) {
+        val s = _state.value
+        s.pendingHomeAdd?.let { app ->
+            if (placeHomeApp(index, app.packageName)) _state.update { it.copy(pendingHomeAdd = null) }
+            return
+        }
+        val from = s.movingHomeIndex ?: return
+        _state.update { it.copy(movingHomeIndex = null) }
+        if (from != index) {
+            commitHome { cells ->
+                val moved = cells[from]
+                cells[from] = cells[index]
+                cells[index] = moved
+            }
+        }
+    }
+
+    /** Applies [edit] to a copy of the grid, updates state at once, and persists it. */
+    private fun commitHome(edit: (MutableList<HomeCell?>) -> Unit) {
+        val updated = _state.value.homeCells.toMutableList().also(edit)
+        _state.update { it.copy(homeCells = updated) }
+        viewModelScope.launch { settingsRepo.setHomeCells(updated) }
+    }
+
+    /** Refreshes app shortcut results for [query]. Results that arrive after the query has changed are dropped. */
+    private fun refreshLauncherShortcuts(query: String) {
+        if (query.isBlank() || !_state.value.settings.searchShortcuts) {
+            _state.update { it.copy(launcherShortcuts = emptyList()) }
+            return
+        }
         viewModelScope.launch {
-            _query.debounce(120)
-                .flatMapLatest { q -> flow { emit(if (q.isBlank()) emptyList() else appRepo.search(q)) } }
-                .collect { results -> _state.update { it.copy(searchResults = results) } }
+            val found = shortcutRepo.search(query)
+            _state.update { st -> if (st.searchQuery == query) st.copy(launcherShortcuts = found) else st }
+        }
+    }
+
+    /**
+     * Updates the query and its results together. Ranking runs here, on the main
+     * thread, against the in-memory app list. It is fast enough that a debounce
+     * would only add lag.
+     */
+    private fun updateSearch(query: String) {
+        refreshLauncherShortcuts(query)
+        _state.update { s ->
+            if (query.isBlank()) {
+                s.copy(searchQuery = query, isSearching = false,
+                       searchResults = emptyList(), calculatorAnswer = null, shortcutResults = emptyList())
+            } else {
+                s.copy(
+                    searchQuery = query,
+                    isSearching = true,
+                    searchResults = AppSearch.rank(query, s.apps, System.currentTimeMillis()),
+                    calculatorAnswer = Calculator.evaluate(query)?.let { Calculator.format(it) },
+                    shortcutResults = if (s.settings.searchShortcuts) SettingsShortcuts.match(query) else emptyList()
+                )
+            }
         }
     }
 
@@ -147,23 +256,18 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
         when (event) {
             is AuraEvent.SelectTab          -> {
                 if (event.tab == NavigationTab.HOME) {
-                    _query.value = ""
                     _state.update {
                         it.copy(selectedTab = event.tab, searchQuery = "",
-                                isSearching = false, searchResults = emptyList())
+                                isSearching = false, searchResults = emptyList(),
+                                calculatorAnswer = null,
+                                shortcutResults = emptyList())
                     }
                 } else {
                     _state.update { it.copy(selectedTab = event.tab) }
                 }
             }
-            is AuraEvent.Search             -> {
-                _query.value = event.query
-                _state.update { it.copy(searchQuery = event.query, isSearching = event.query.isNotBlank()) }
-            }
-            AuraEvent.ClearSearch           -> {
-                _query.value = ""
-                _state.update { it.copy(searchQuery = "", isSearching = false, searchResults = emptyList()) }
-            }
+            is AuraEvent.Search             -> updateSearch(event.query)
+            AuraEvent.ClearSearch           -> updateSearch("")
             is AuraEvent.Launch             -> viewModelScope.launch { appRepo.launch(getApplication(), event.packageName) }
             is AuraEvent.Uninstall          -> viewModelScope.launch { appRepo.uninstall(getApplication(), event.packageName) }
             is AuraEvent.ShowAppInfo        -> viewModelScope.launch { appRepo.openAppInfo(getApplication(), event.packageName) }
@@ -177,6 +281,29 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             is AuraEvent.SetSwipeDownAction -> viewModelScope.launch { settingsRepo.setSwipeDownAction(event.action) }
             is AuraEvent.SetDoubleTapAction -> viewModelScope.launch { settingsRepo.setDoubleTapAction(event.action) }
             is AuraEvent.SetColorTheme      -> viewModelScope.launch { settingsRepo.setColorTheme(event.theme) }
+            is AuraEvent.LaunchShortcut     -> shortcutRepo.start(event.shortcut)
+            is AuraEvent.SetShowGlance      -> viewModelScope.launch { settingsRepo.setShowGlance(event.value) }
+            is AuraEvent.SetWallpaperScrim  -> viewModelScope.launch { settingsRepo.setWallpaperScrim(event.value) }
+            is AuraEvent.SetSearchShortcuts -> viewModelScope.launch { settingsRepo.setSearchShortcuts(event.value) }
+            is AuraEvent.StartHomeAdd       -> _state.update {
+                it.copy(pendingHomeAdd = event.app, movingHomeIndex = null, selectedTab = NavigationTab.HOME)
+            }
+            is AuraEvent.BeginMoveHome      -> _state.update {
+                it.copy(movingHomeIndex = event.index, pendingHomeAdd = null)
+            }
+            is AuraEvent.TapHomeCell        -> handleHomeTap(event.index)
+            is AuraEvent.RemoveHomeCell     -> {
+                commitHome { it[event.index] = null }
+                _state.update { st -> st.copy(movingHomeIndex = null) }
+            }
+            is AuraEvent.RemoveFromFolder   -> commitHome { cells ->
+                val cell = cells.getOrNull(event.index) ?: return@commitHome
+                val rest = cell.packages.filterNot { it == event.packageName }
+                cells[event.index] = if (rest.isEmpty()) null else HomeCell(rest)
+            }
+            AuraEvent.CancelHomeEdit        -> _state.update {
+                it.copy(pendingHomeAdd = null, movingHomeIndex = null)
+            }
             is AuraEvent.RotateDockGroup    -> {
                 val cur      = _state.value.settings.activeDockGroup
                 val newGroup = ((cur + event.delta) % 3 + 3) % 3
