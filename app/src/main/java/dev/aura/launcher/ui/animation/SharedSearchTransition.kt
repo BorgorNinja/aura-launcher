@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
 package dev.aura.launcher.ui.animation
 
 import androidx.compose.animation.AnimatedVisibilityScope
