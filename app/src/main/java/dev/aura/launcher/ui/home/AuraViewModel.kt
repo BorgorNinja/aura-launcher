@@ -325,7 +325,7 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             is AuraEvent.SetShowHomeLabels -> viewModelScope.launch { settingsRepo.setShowHomeLabels(event.value) }
             is AuraEvent.SetShelfEnabled   -> viewModelScope.launch { settingsRepo.setShelfEnabled(event.value) }
             is AuraEvent.SetLockLayout     -> {
-                if (event.value) _state.update { it.copy(pendingHomeAdd = null, movingHomeIndex = null) }
+                if (event.value) _state.update { it.copy(pendingHomeAdd = null, movingHomeIndex = null, pendingDockAdd = null) }
                 viewModelScope.launch { settingsRepo.setLockLayout(event.value) }
             }
             is AuraEvent.SetHomeIconSize   -> viewModelScope.launch { settingsRepo.setHomeIconSize(event.value) }

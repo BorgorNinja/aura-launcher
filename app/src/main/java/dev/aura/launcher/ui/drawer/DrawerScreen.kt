@@ -150,7 +150,7 @@ fun DrawerScreen(
     }
 
     // Deduplicated Suggested row: top frecency, excluding the active dock group
-    // (3 groups x 4 slots; group comes from state.settings.activeDockGroup).
+    // Canonical dock is 3 groups × 5 slots; the visible column count is configurable.
     val dockColumns = state.settings.dockColumns.coerceIn(4, 5)
     val activeDockGroup = if (state.settings.triDockEnabled) state.settings.activeDockGroup.coerceIn(0, 2) else 0
     val activeDockSlots = remember(state.dockSlots, activeDockGroup, dockColumns) {

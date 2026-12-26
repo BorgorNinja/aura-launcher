@@ -583,13 +583,13 @@ private val DockHorizontalLock = object : NestedScrollConnection {
 }
 
 /**
- * The dock: a detached glass capsule holding three groups of four slots. Each
- * group is one page. The pager follows the active group from settings, and a
- * settled swipe rotates the group.
+ * The dock: a detached glass capsule holding three groups of up to five slots.
+ * Each group is one page; the 4/5-column preference controls visible positions.
+ * The pager follows the active group from settings, and a settled swipe rotates it.
  */
 @Composable
 private fun DockRow(
-    slots:                 List<AppInfo?>,   // all 12 slots: three groups of four
+    slots:                 List<AppInfo?>,   // canonical 15 slots: three groups of five
     apps:                  List<AppInfo>,    // for smart vacant-slot suggestions (group 0)
     activeGroup:           Int,
     pendingAdd:            AppInfo?,

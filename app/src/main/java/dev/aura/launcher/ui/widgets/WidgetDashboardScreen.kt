@@ -224,8 +224,7 @@ private fun HostedWidget(
     val minHeight = info.minHeight.coerceIn(80, 1200)
 
     // Allocated height, adjustable from the long-press menu (Resize).
-    // Per-widget size persistence needs a ViewModel/settings dep
-    // (session-only for now, keyed by widget id).
+    // The selected height is persisted through DataStore and sent to the widget host.
     val resizeFloorDp = minHeight.toFloat()
     val resizeCeilDp  = info.maxHeight.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(resizeFloorDp) ?: 1200f
     var heightDp by remember(widgetId) {
