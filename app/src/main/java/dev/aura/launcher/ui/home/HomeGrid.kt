@@ -41,6 +41,9 @@ import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.data.model.HomeCell
 import dev.aura.launcher.ui.theme.GlassSurface
 import dev.aura.launcher.ui.util.rememberAppIcon
+import dev.aura.launcher.util.LocalLightWallpaper
+import dev.aura.launcher.util.LightWallpaperLabel
+import dev.aura.launcher.util.LightWallpaperLabelShadow
 
 private val LabelShadow = Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)
 
@@ -148,6 +151,7 @@ private fun EmptyTarget() {
 
 @Composable
 private fun AppTile(packageName: String, label: String, pm: PackageManager) {
+    val light = LocalLightWallpaper.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val icon = rememberAppIcon(packageName, pm)
         if (icon != null) {
@@ -158,7 +162,10 @@ private fun AppTile(packageName: String, label: String, pm: PackageManager) {
         Spacer(Modifier.height(4.dp))
         Text(
             text      = label,
-            style     = MaterialTheme.typography.labelSmall.copy(color = Color.White, shadow = LabelShadow),
+            style     = MaterialTheme.typography.labelSmall.copy(
+                color  = if (light) LightWallpaperLabel else Color.White,
+                shadow = if (light) LightWallpaperLabelShadow else LabelShadow
+            ),
             maxLines  = 1,
             overflow  = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -169,6 +176,7 @@ private fun AppTile(packageName: String, label: String, pm: PackageManager) {
 /** A folder shows up to four of its apps in a 2×2 preview. */
 @Composable
 private fun FolderIcon(packages: List<String>, pm: PackageManager) {
+    val light = LocalLightWallpaper.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Column(
             verticalArrangement   = Arrangement.SpaceEvenly,
@@ -198,7 +206,10 @@ private fun FolderIcon(packages: List<String>, pm: PackageManager) {
         Spacer(Modifier.height(4.dp))
         Text(
             text     = "Folder",
-            style    = MaterialTheme.typography.labelSmall.copy(color = Color.White, shadow = LabelShadow),
+            style    = MaterialTheme.typography.labelSmall.copy(
+                color  = if (light) LightWallpaperLabel else Color.White,
+                shadow = if (light) LightWallpaperLabelShadow else LabelShadow
+            ),
             maxLines = 1
         )
     }

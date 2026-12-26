@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import dev.aura.launcher.data.model.HomeCell
+import dev.aura.launcher.search.SettingsShortcut
+import dev.aura.launcher.search.SettingsShortcuts
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
@@ -43,6 +45,8 @@ data class AuraUiState(
     val searchResults:  List<AppInfo>    = emptyList(),
     // Set when the query is arithmetic, e.g. "18% * 240" -> "43.2".
     val calculatorAnswer: String?        = null,
+    // Settings pages that match the query, shown as shortcut rows.
+    val shortcutResults: List<SettingsShortcut> = emptyList(),
     val isSearching:    Boolean          = false,
     val settings:       AuraSettings     = AuraSettings(),
     val widgetIds:      List<Int>        = emptyList(),
@@ -212,13 +216,14 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { s ->
             if (query.isBlank()) {
                 s.copy(searchQuery = query, isSearching = false,
-                       searchResults = emptyList(), calculatorAnswer = null)
+                       searchResults = emptyList(), calculatorAnswer = null, shortcutResults = emptyList())
             } else {
                 s.copy(
                     searchQuery = query,
                     isSearching = true,
                     searchResults = AppSearch.rank(query, s.apps, System.currentTimeMillis()),
-                    calculatorAnswer = Calculator.evaluate(query)?.let { Calculator.format(it) }
+                    calculatorAnswer = Calculator.evaluate(query)?.let { Calculator.format(it) },
+                    shortcutResults = SettingsShortcuts.match(query)
                 )
             }
         }
@@ -231,7 +236,8 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update {
                         it.copy(selectedTab = event.tab, searchQuery = "",
                                 isSearching = false, searchResults = emptyList(),
-                                calculatorAnswer = null)
+                                calculatorAnswer = null,
+                                shortcutResults = emptyList())
                     }
                 } else {
                     _state.update { it.copy(selectedTab = event.tab) }

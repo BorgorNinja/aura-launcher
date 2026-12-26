@@ -45,6 +45,9 @@ import dev.aura.launcher.widget.SafeAppWidgetHost
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
+import dev.aura.launcher.util.rememberLightWallpaper
+import dev.aura.launcher.util.LocalLightWallpaper
+import dev.aura.launcher.util.WallpaperScrim
 
 /** Pager pages: the widget shelf sits to the left of Home. */
 private const val SHELF_PAGE = 0
@@ -131,6 +134,7 @@ fun MainScreen(
         SheetValue.Shade  -> screenHeightPx + shadeDistancePx
     }
 
+    val lightWallpaper = rememberLightWallpaper()
     val currentTab      by rememberUpdatedState(state.selectedTab)
     val currentQuery    by rememberUpdatedState(state.searchQuery)
     val swipeDownAction by rememberUpdatedState(state.settings.swipeDownAction)
@@ -221,7 +225,10 @@ fun MainScreen(
         }
     }
 
-    CompositionLocalProvider(LocalWidgetHost provides widgetHost) {
+    CompositionLocalProvider(
+        LocalWidgetHost provides widgetHost,
+        LocalLightWallpaper provides lightWallpaper
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -241,6 +248,8 @@ fun MainScreen(
                     enabled     = !settingsOpen
                 )
         ) {
+            WallpaperScrim(light = lightWallpaper, modifier = Modifier.fillMaxSize())
+
             // Layer 0: widget shelf and Home. Home recedes as the drawer rises.
             HorizontalPager(
                 state    = pagerState,

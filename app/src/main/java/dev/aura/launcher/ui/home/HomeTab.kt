@@ -98,6 +98,8 @@ import dev.aura.launcher.ui.util.rememberAppIcon
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import dev.aura.launcher.util.LocalLightWallpaper
+import dev.aura.launcher.util.LightWallpaperLabel
 
 // ─── Gesture action executor ──────────────────────────────────────────────────
 
@@ -380,6 +382,7 @@ private fun AuraGlance() {
 
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateFmt = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()) }
+    val glanceColor = if (LocalLightWallpaper.current) LightWallpaperLabel else MaterialTheme.colorScheme.onBackground
     val shadow  = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 4f)
 
     Column(horizontalAlignment = Alignment.Start) {
@@ -387,14 +390,14 @@ private fun AuraGlance() {
             text  = timeFmt.format(now),
             style = MaterialTheme.typography.displaySmall.copy(
                 fontWeight = FontWeight.Light,
-                color      = MaterialTheme.colorScheme.onBackground,
+                color      = glanceColor,
                 shadow     = shadow
             )
         )
         Text(
             text  = dateFmt.format(now),
             style = MaterialTheme.typography.titleSmall.copy(
-                color  = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
+                color  = glanceColor.copy(alpha = 0.72f),
                 shadow = shadow
             )
         )
@@ -593,7 +596,7 @@ private fun OccupiedDockSlot(
             Spacer(Modifier.height(4.dp))
             Text(
                 text      = app.label,
-                style     = MaterialTheme.typography.labelSmall.copy(color = Color.White,
+                style     = MaterialTheme.typography.labelSmall.copy(color = if (LocalLightWallpaper.current) LightWallpaperLabel else Color.White,
                         shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)),
                 maxLines  = 1,
                 overflow  = TextOverflow.Ellipsis,

@@ -75,6 +75,15 @@ import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Settings
+import android.content.Context
+import android.content.Intent
+import dev.aura.launcher.search.SettingsShortcut
 
 @Composable
 fun DrawerScreen(
@@ -118,6 +127,8 @@ fun DrawerScreen(
     }
     val dockFull = state.dockSlots.all { it != null }
 
+    val keyboard = LocalSoftwareKeyboardController.current
+
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Spacer(Modifier.height(8.dp))
@@ -134,7 +145,12 @@ fun DrawerScreen(
                         }
                     }
                 },
-                singleLine = true,
+                singleLine      = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = {
+                    keyboard?.hide()
+                    state.searchResults.firstOrNull()?.let { onEvent(AuraEvent.Launch(it.packageName)) }
+                }),
                 shape      = RoundedCornerShape(50),
                 colors     = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor   = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -174,6 +190,15 @@ fun DrawerScreen(
                                     style    = MaterialTheme.typography.headlineSmall,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                                 )
+                            }
+                        }
+                        state.shortcutResults.forEach { shortcut ->
+                            item(
+                                key         = "shortcut_${shortcut.action}",
+                                span        = { GridItemSpan(maxLineSpan) },
+                                contentType = "shortcut"
+                            ) {
+                                ShortcutRow(shortcut)
                             }
                         }
                         items(
@@ -403,5 +428,28 @@ fun AppGridItem(
                 onClick     = { menuExpanded = false; onAddToHome() }
             )
         }
+    }
+}
+
+@Composable
+private fun ShortcutRow(shortcut: SettingsShortcut) {
+    val context = LocalContext.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { launchSettingsShortcut(context, shortcut.action) }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Icon(Icons.Default.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Text("Open ${shortcut.title}", style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** Opens a system settings page. A device without that page is ignored instead of crashing. */
+private fun launchSettingsShortcut(context: Context, action: String) {
+    runCatching {
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

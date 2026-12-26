@@ -117,6 +117,34 @@ jobs:
           PY
           exit $failed
 
+      # Lint runs on the public debug variant. abortOnError is false in Gradle, so findings
+      # are reported rather than failing the build.
+      - name: Lint (public debug)
+        run: ./gradlew lintPublicDebug --continue
+        continue-on-error: true
+
+      - name: Lint summary
+        if: always()
+        shell: bash
+        run: |
+          REPORT=$(find app/build/reports -name 'lint-results-publicDebug.xml' 2>/dev/null | head -1)
+          if [ -z "$REPORT" ]; then
+            echo "::warning::Lint report was not produced"
+            exit 0
+          fi
+          ERRORS=$(grep -c 'severity="Error"' "$REPORT" || true)
+          WARNINGS=$(grep -c 'severity="Warning"' "$REPORT" || true)
+          echo "Lint: $ERRORS errors, $WARNINGS warnings"
+          echo "::notice::Lint: $ERRORS errors, $WARNINGS warnings"
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report-public-debug
+          path: app/build/reports/lint-results-publicDebug.html
+          if-no-files-found: ignore
+
       # Job logs are stored on blob storage that some environments can't reach;
       # annotations are served by the plain API, so surface compiler errors there.
       - name: Surface build errors as annotations
