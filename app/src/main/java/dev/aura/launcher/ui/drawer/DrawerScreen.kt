@@ -97,7 +97,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Settings
@@ -249,7 +248,13 @@ fun DrawerScreen(
         }
     }
 
-    Surface(modifier = modifier.fillMaxSize(), color = Color.Transparent) {
+    // Keep Home content (dock, clock, and its search pill) from bleeding through
+    // the drawer. A mostly-opaque themed surface also preserves label contrast
+    // while retaining a subtle wallpaper tint.
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)
+    ) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Spacer(Modifier.height(8.dp))
 
