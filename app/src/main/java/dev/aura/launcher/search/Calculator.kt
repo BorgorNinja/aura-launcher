@@ -62,7 +62,7 @@ object Calculator {
         val value = match.groupValues[1].toDoubleOrNull() ?: return null
         val from = UNIT_ALIASES.entries.firstOrNull { it.value.contains(match.groupValues[2]) }?.key
             ?: return null
-        val pair = UNIT_PAIRS.firstOrNull { from in it } ?: return null
+        val pair = UNIT_PAIRS.firstOrNull { from == it.first || from == it.second } ?: return null
         val other = if (pair.first == from) pair.second else pair.first
         val targetText = match.groupValues[3]
         val target = if (targetText.isEmpty()) {

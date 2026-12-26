@@ -220,7 +220,7 @@ private fun HostedWidget(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 AppWidgetManager.getInstance(context).updateAppWidgetSize(
-                    widgetId,
+                    intArrayOf(widgetId),
                     info.minWidth.coerceIn(110, availableWidthDp),
                     heightDp.toInt(),
                     availableWidthDp,
