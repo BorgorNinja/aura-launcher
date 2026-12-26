@@ -17,6 +17,6 @@
         android:pathData="M48,52 H56 V56 H48 Z"/>
     <path
         android:fillColor="#3ABF9A"
-        android:pathData="M20,76 H28 V84 H36 V92 H28 V88 H20 Z
-                          M80,76 H88 V88 H80 V92 H72 V84 H80 Z"/>
+        android:pathData="M24,80 H32 V84 H36 V88 H28 V84 H24 Z
+                          M84,80 H76 V84 H72 V88 H80 V84 H84 Z"/>
 </vector>

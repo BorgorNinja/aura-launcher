@@ -45,16 +45,44 @@ object AppIndexCache {
             val intent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
             }
-            val resolved = pm.queryIntentActivities(intent, 0)
-            val apps = resolved.mapNotNull { ri ->
+            // MATCH_DISABLED_COMPONENTS so an OEM package manager (HyperOS)
+            // that presents our component as disabled cannot hide apps from
+            // the scan; the deprecated flags=0 overload is avoided on API 33+.
+            val resolved = if (Build.VERSION.SDK_INT >= 33) {
+                pm.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(
+                        PackageManager.MATCH_DISABLED_COMPONENTS.toLong()
+                    )
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, PackageManager.MATCH_DISABLED_COMPONENTS)
+            }
+            val scanned = resolved.mapNotNull { ri ->
                 runCatching {
                     val label = ri.loadLabel(pm).toString()
                     buildAppInfo(pm, ri.activityInfo.applicationInfo, label)
+                }.onFailure {
+                    Log.w(TAG, "Skipping ${ri.activityInfo.packageName}/${ri.activityInfo.name}", it)
                 }.getOrNull()
             }.distinctBy { it.packageName }
+            // Aura must always list itself: if the OEM scan omits our own
+            // component, synthesize the entry instead of letting prune delete it.
+            val apps = if (scanned.any { it.packageName == context.packageName }) {
+                scanned
+            } else {
+                val self = runCatching {
+                    val ai = pm.getApplicationInfo(context.packageName, 0)
+                    buildAppInfo(pm, ai, pm.getApplicationLabel(ai).toString())
+                }.onFailure { Log.w(TAG, "Self-insert failed", it) }.getOrNull()
+                if (self == null) scanned else scanned + self
+            }
 
             dao.upsertAll(apps)
-            dao.pruneUninstalled(apps.map { it.packageName })
+            if (apps.isNotEmpty()) {
+                dao.pruneUninstalled(apps.map { it.packageName })
+            }
             // Only throttle after a successful scan; failures can retry next time.
             lastFullScanMs.set(System.currentTimeMillis())
         } catch (error: Exception) {
@@ -68,8 +96,11 @@ object AppIndexCache {
             indexMutex.withLock {
                 try {
                     val pm = appContext.packageManager
-                    val intent = pm.getLaunchIntentForPackage(packageName) ?: return@withLock
-                    val resolved = pm.resolveActivity(intent, 0)
+                    // No launch-intent gate: some OEMs return null here for
+                    // their own/launcher packages; buildAppInfo falls back to
+                    // the application label when label is null.
+                    val intent = pm.getLaunchIntentForPackage(packageName)
+                    val resolved = intent?.let { pm.resolveActivity(it, 0) }
                     val label = resolved?.loadLabel(pm)?.toString()
                     val appInfo = pm.getApplicationInfo(packageName, 0)
                     val app = buildAppInfo(pm, appInfo, label)
