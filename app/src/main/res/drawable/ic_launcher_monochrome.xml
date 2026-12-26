@@ -4,16 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Single-color silhouette for themed launcher icons. -->
+    <!-- Light, single-color A silhouette and orbital ring for themed icons. -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M44,20 H64 V28 H72 V36 H80 V76 H72 V84 H36 V76 H28 V36 H36 V28 H44 Z
-                          M44,36 V44 H36 V68 H44 V76 H64 V68 H72 V44 H64 V36 Z"/>
+        android:fillType="evenOdd"
+        android:pathData="M54,16 C44,16 37,22 33,33 L15,84 H29 L44,45 C47,38 50,33 54,33 C58,33 61,38 64,45 L79,84 H93 L75,33 C71,22 64,16 54,16 Z M54,42 L45,68 H63 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,67 C35,90 73,27 96,40" />
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M48,44 H60 V52 H64 V68 H56 V60 H48 V68 H40 V52 H48 Z"/>
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M24,80 H32 V84 H36 V88 H28 V84 H24 Z
-                          M84,80 H76 V84 H72 V88 H80 V84 H84 Z"/>
+        android:pathData="M24,19 L27,26 L34,29 L27,32 L24,39 L21,32 L14,29 L21,26 Z
+                          M87,74 L89,79 L94,81 L89,83 L87,88 L85,83 L80,81 L85,79 Z" />
 </vector>
