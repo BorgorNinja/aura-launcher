@@ -132,10 +132,27 @@ jobs:
             echo "::warning::Lint report was not produced"
             exit 0
           fi
-          ERRORS=$(grep -c 'severity="Error"' "$REPORT" || true)
-          WARNINGS=$(grep -c 'severity="Warning"' "$REPORT" || true)
-          echo "Lint: $ERRORS errors, $WARNINGS warnings"
-          echo "::notice::Lint: $ERRORS errors, $WARNINGS warnings"
+          python3 - "$REPORT" <<'PY'
+          import sys, collections
+          import xml.etree.ElementTree as ET
+          issues = ET.parse(sys.argv[1]).getroot().findall("issue")
+          errors = [i for i in issues if i.get("severity") == "Error"]
+          warnings = [i for i in issues if i.get("severity") == "Warning"]
+          print(f"Lint: {len(errors)} errors, {len(warnings)} warnings")
+          for i in errors:
+              loc = i.find("location")
+              where = f"{loc.get('file','?')}:{loc.get('line','?')}" if loc is not None else "?"
+              print(f"::notice title=Lint error {i.get('id')}::{where} {i.get('message')}")
+          top = collections.Counter(i.get("id") for i in warnings).most_common(8)
+          for ident, count in top:
+              print(f"  warning x{count}: {ident}")
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"### Lint (public debug)\n\n{len(errors)} errors, {len(warnings)} warnings\n\n")
+              for i in errors:
+                  loc = i.find("location")
+                  where = f"{loc.get('file','?')}:{loc.get('line','?')}" if loc is not None else "?"
+                  out.write(f"- **{i.get('id')}** `{where}`: {i.get('message')}\n")
+          PY
 
       - name: Upload lint report
         if: always()
