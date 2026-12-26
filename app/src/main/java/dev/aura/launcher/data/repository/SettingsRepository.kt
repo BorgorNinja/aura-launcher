@@ -25,11 +25,12 @@ class SettingsRepository(private val context: Context) {
         val KEY_WALLPAPER_SCRIM   = booleanPreferencesKey("wallpaper_scrim")
         val KEY_SEARCH_SHORTCUTS  = booleanPreferencesKey("search_shortcuts")
         val KEY_WIDGET_IDS        = stringPreferencesKey("widget_ids")
+        val KEY_WIDGET_HEIGHTS    = stringPreferencesKey("widget_heights")
         val KEY_SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
         val KEY_DOUBLE_TAP_ACTION = stringPreferencesKey("double_tap_action")
         val KEY_COLOR_THEME       = stringPreferencesKey("color_theme")
         val KEY_DOCK_GROUP        = intPreferencesKey("dock_group")
-        // 12 slots: 3 groups × 4 slots, pipe-separated; empty string = vacant
+        // 15 slots: 3 groups × 5 slots, pipe-separated; empty string = vacant
         val KEY_DOCK_SLOTS        = stringPreferencesKey("dock_slots")
         val KEY_HOME_GRID         = stringPreferencesKey("home_grid")
         // ── Home (handoff §6B.1) ──
@@ -41,6 +42,7 @@ class SettingsRepository(private val context: Context) {
         val KEY_NEXT_ALARM        = booleanPreferencesKey("next_alarm")
         val KEY_BATTERY_ETA       = booleanPreferencesKey("battery_eta")
         val KEY_AUDIO_MEDIA       = booleanPreferencesKey("audio_media")
+        val KEY_UNREAD_SUMMARY    = booleanPreferencesKey("unread_summary")
         val KEY_USE_24H_CLOCK     = booleanPreferencesKey("use_24h_clock")
         // ── Dock (handoff §6B.3) ──
         val KEY_TRI_DOCK_ENABLED  = booleanPreferencesKey("tri_dock_enabled")
@@ -79,6 +81,7 @@ class SettingsRepository(private val context: Context) {
             nextAlarm        = prefs[KEY_NEXT_ALARM]        ?: true,
             batteryEta       = prefs[KEY_BATTERY_ETA]       ?: true,
             audioMedia       = prefs[KEY_AUDIO_MEDIA]       ?: true,
+            unreadSummary    = prefs[KEY_UNREAD_SUMMARY] ?: true,
             use24HourClock   = prefs[KEY_USE_24H_CLOCK]     ?: false,
             // ── Dock (handoff §6B.3) ──
             triDockEnabled   = prefs[KEY_TRI_DOCK_ENABLED]  ?: true,
@@ -100,24 +103,25 @@ class SettingsRepository(private val context: Context) {
 
     val widgetIds: Flow<List<Int>> = context.dataStore.data.map { prefs ->
         (prefs[KEY_WIDGET_IDS] ?: "")
-            .split(",").filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }
+            .split(",").filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }.distinct()
     }
 
-    /**
-     * Emits exactly 12 items (3 groups × 4 slots). null = vacant.
-     * Migrates legacy 4-item format by placing those apps in group 0.
-     */
+    val widgetHeights: Flow<Map<Int, Int>> = context.dataStore.data.map { prefs ->
+        (prefs[KEY_WIDGET_HEIGHTS] ?: "").split(";").mapNotNull { entry ->
+            val parts = entry.split(":")
+            val id = parts.getOrNull(0)?.toIntOrNull()
+            val height = parts.getOrNull(1)?.toIntOrNull()
+            if (id != null && height != null) id to height.coerceIn(80, 1200) else null
+        }.toMap()
+    }
+
+    
+    /** Emits a canonical 15-slot, three-group dock after legacy-layout migration. */
     val dockSlots: Flow<List<String?>> = context.dataStore.data.map { prefs ->
-        val raw   = prefs[KEY_DOCK_SLOTS] ?: ""
-        val parts = raw.split("|").map { it.ifEmpty { null } }
-        when {
-            parts.size >= 12 -> parts.take(12)
-            // Legacy: 4-slot string → promote to group 0, groups 1+2 empty
-            parts.isNotEmpty() -> (parts.take(4) + List(8) { null })
-            else               -> List(12) { null }
-        }
+        decodeDockSlots(prefs[KEY_DOCK_SLOTS].orEmpty())
     }
 
+    
     suspend fun setGridColumns(value: Int)          = context.dataStore.edit { it[KEY_GRID_COLUMNS]      = value.coerceIn(3, 6) }
     suspend fun setDarkThemeMode(value: String)     = context.dataStore.edit { it[KEY_DARK_THEME_MODE]   = value }
     suspend fun setNotificationDots(value: Boolean) = context.dataStore.edit { it[KEY_NOTIFICATION_DOTS] = value }
@@ -137,8 +141,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setBatteryEta(value: Boolean)       = context.dataStore.edit { it[KEY_BATTERY_ETA]      = value }
     suspend fun setAudioMedia(value: Boolean)       = context.dataStore.edit { it[KEY_AUDIO_MEDIA]      = value }
     suspend fun setUse24HourClock(value: Boolean)   = context.dataStore.edit { it[KEY_USE_24H_CLOCK]    = value }
+    suspend fun setUnreadSummary(value: Boolean) = context.dataStore.edit { it[KEY_UNREAD_SUMMARY] = value }
     // ── Dock (handoff §6B.3) ──
-    suspend fun setTriDockEnabled(value: Boolean)   = context.dataStore.edit { it[KEY_TRI_DOCK_ENABLED] = value }
+    suspend fun setTriDockEnabled(value: Boolean) = context.dataStore.edit { prefs ->
+        prefs[KEY_TRI_DOCK_ENABLED] = value
+        if (!value) prefs[KEY_DOCK_GROUP] = 0
+    }
     suspend fun setDockColumns(value: Int)          = context.dataStore.edit { it[KEY_DOCK_COLUMNS]     = value.coerceIn(4, 5) }
     suspend fun setDockGlassCapsule(value: Boolean) = context.dataStore.edit { it[KEY_DOCK_GLASS_CAPSULE] = value }
     suspend fun setShowDockLabels(value: Boolean)   = context.dataStore.edit { it[KEY_SHOW_DOCK_LABELS] = value }
@@ -159,19 +167,32 @@ class SettingsRepository(private val context: Context) {
         it[KEY_HOME_GRID] = HomeGridCodec.encode(cells)
     }
 
-    suspend fun setDockGroup(group: Int)            = context.dataStore.edit { it[KEY_DOCK_GROUP]        = group.coerceIn(0, 2) }
+    suspend fun setDockGroup(group: Int) = context.dataStore.edit { it[KEY_DOCK_GROUP] = group.coerceIn(0, 2) }
 
     suspend fun setDockSlot(absIndex: Int, packageName: String?) {
         context.dataStore.edit { prefs ->
-            val current = (prefs[KEY_DOCK_SLOTS] ?: "")
-            val parts   = current.split("|").toMutableList()
-            // Ensure list is 12 items
-            while (parts.size < 12) parts.add("")
-            parts[absIndex.coerceIn(0, 11)] = packageName ?: ""
-            prefs[KEY_DOCK_SLOTS] = parts.joinToString("|")
+            val slots = decodeDockSlots(prefs[KEY_DOCK_SLOTS].orEmpty()).map { it ?: "" }.toMutableList()
+            slots[absIndex.coerceIn(0, 14)] = packageName ?: ""
+            prefs[KEY_DOCK_SLOTS] = slots.joinToString("|")
         }
     }
 
+    suspend fun setWidgetOrder(ids: List<Int>) = context.dataStore.edit { prefs ->
+        prefs[KEY_WIDGET_IDS] = ids.filter { it > 0 }.distinct().joinToString(",")
+    }
+
+    suspend fun setWidgetHeight(id: Int, heightDp: Int) = context.dataStore.edit { prefs ->
+        val values = (prefs[KEY_WIDGET_HEIGHTS] ?: "").split(";").mapNotNull { entry ->
+            val parts = entry.split(":")
+            val key = parts.getOrNull(0)?.toIntOrNull()
+            val value = parts.getOrNull(1)?.toIntOrNull()
+            if (key == null || value == null || key == id) null else key to value
+        }.toMap().toMutableMap()
+        values[id] = heightDp.coerceIn(80, 1200)
+        prefs[KEY_WIDGET_HEIGHTS] = values.entries.joinToString(";") { "${it.key}:${it.value}" }
+    }
+
+    
     suspend fun addWidgetId(id: Int) = context.dataStore.edit { prefs ->
         val ids = (prefs[KEY_WIDGET_IDS] ?: "").split(",").filter { it.isNotBlank() }.toMutableList()
         if (!ids.contains(id.toString())) ids.add(id.toString())
@@ -182,8 +203,12 @@ class SettingsRepository(private val context: Context) {
         val ids = (prefs[KEY_WIDGET_IDS] ?: "")
             .split(",").filter { it.isNotBlank() && it != id.toString() }
         prefs[KEY_WIDGET_IDS] = ids.joinToString(",")
+        val heights = (prefs[KEY_WIDGET_HEIGHTS] ?: "").split(";")
+            .filter { it.substringBefore(":").toIntOrNull() != id }
+        prefs[KEY_WIDGET_HEIGHTS] = heights.joinToString(";")
     }
 
+    
     /**
      * Applies an old->new widget ID mapping after AppWidgetManager restores
      * widget IDs from a backup (they are never the same IDs as on the
@@ -194,5 +219,28 @@ class SettingsRepository(private val context: Context) {
         val ids = (prefs[KEY_WIDGET_IDS] ?: "")
             .split(",").filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }
         prefs[KEY_WIDGET_IDS] = ids.joinToString(",") { (oldToNew[it] ?: it).toString() }
+        val heights = (prefs[KEY_WIDGET_HEIGHTS] ?: "").split(";").mapNotNull { entry ->
+            val parts = entry.split(":")
+            val oldId = parts.getOrNull(0)?.toIntOrNull()
+            val height = parts.getOrNull(1)?.toIntOrNull()
+            if (oldId == null || height == null) null else (oldToNew[oldId] ?: oldId) to height
+        }
+        prefs[KEY_WIDGET_HEIGHTS] = heights.joinToString(";") { "${it.first}:${it.second}" }
     }
+    private fun decodeDockSlots(raw: String): List<String?> {
+        if (raw.isBlank()) return List(15) { null }
+        val parts = raw.split("|").map { it.ifEmpty { null } }
+        return when {
+            parts.size >= 15 -> parts.take(15)
+            parts.size >= 12 -> buildList {
+                repeat(3) { group ->
+                    addAll(parts.drop(group * 4).take(4))
+                    add(null)
+                }
+            }
+            parts.isNotEmpty() -> parts.take(4) + listOf(null) + List(10) { null }
+            else -> List(15) { null }
+        }
+    }
+
 }

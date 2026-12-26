@@ -5,6 +5,9 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.util.Log
+import android.os.Build
+import android.os.Bundle
+import android.util.SizeF
 import android.widget.RemoteViews
 
 private const val TAG = "AuraWidgetHost"
@@ -20,6 +23,18 @@ private const val TAG = "AuraWidgetHost"
 class SafeAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
 
     var onError: (() -> Unit)? = null
+
+    /** Notify the provider about the size allocated by the launcher. */
+    fun updateSize(widthDp: Int, heightDp: Int) {
+        val width = widthDp.coerceAtLeast(1)
+        val height = heightDp.coerceAtLeast(1)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            updateAppWidgetSize(Bundle(), listOf(SizeF(width.toFloat(), height.toFloat())))
+        } else {
+            @Suppress("DEPRECATION")
+            updateAppWidgetSize(Bundle(), width, height, width, height)
+        }
+    }
 
     override fun updateAppWidget(remoteViews: RemoteViews?) {
         try {

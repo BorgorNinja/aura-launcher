@@ -217,6 +217,7 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
 
             HomeGrid(
                 cells        = state.homeCells,
+                columns      = state.settings.gridColumns,
                 apps         = state.apps,
                 pm           = context.packageManager,
                 editing      = state.pendingHomeAdd != null || state.movingHomeIndex != null,
@@ -227,12 +228,14 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
                 onOpenFolder = { openFolder = it },
                 showLabels   = state.settings.showHomeLabels,
                 iconScale    = state.settings.homeIconSize,
-                onLongPressEmpty = { if (!inPlacementMode) showHomeMenu = true },
+                onLongPressEmpty = { if (!inPlacementMode && !state.settings.lockLayout) showHomeMenu = true },
                 modifier     = Modifier.weight(1f).fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
 
-            val group = state.settings.activeDockGroup.coerceIn(0, DOCK_GROUPS - 1)
+            val group = if (state.settings.triDockEnabled) {
+                state.settings.activeDockGroup.coerceIn(0, DOCK_GROUPS - 1)
+            } else 0
 
             // Hoist PackageManager here: one LocalContext lookup for every dock slot.
             val pm = LocalContext.current.packageManager
@@ -245,6 +248,7 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
                 pm                    = pm,
                 showLabels            = state.settings.showDockLabels,
                 smartVacantFill       = state.settings.smartVacantFill,
+                dockColumns           = state.settings.dockColumns,
                 triDockEnabled        = state.settings.triDockEnabled,
                 dockGlassCapsule      = state.settings.dockGlassCapsule,
                 onLaunch              = { onEvent(AuraEvent.Launch(it)) },
@@ -566,7 +570,7 @@ private fun GlanceChip(
 }
 
 private const val DOCK_GROUPS = 3
-private const val DOCK_SLOTS_PER_GROUP = 4
+private const val DOCK_SLOTS_PER_GROUP = 5
 
 /**
  * Keeps dock drags inside the dock. The dock consumes whatever horizontal movement
@@ -593,6 +597,7 @@ private fun DockRow(
     pm:                    PackageManager,
     showLabels:            Boolean,
     smartVacantFill:       Boolean,
+    dockColumns:           Int,
     triDockEnabled:        Boolean,
     dockGlassCapsule:      Boolean,
     onLaunch:              (String) -> Unit,
@@ -602,6 +607,7 @@ private fun DockRow(
     onPinSuggestion:       (AppInfo, Int) -> Unit, // app, slot index within group 0
     onLongPressBackground: () -> Unit
 ) {
+    val visibleColumns = dockColumns.coerceIn(4, DOCK_SLOTS_PER_GROUP)
     val dockPager = rememberPagerState(
         initialPage = if (triDockEnabled) activeGroup.coerceIn(0, DOCK_GROUPS - 1) else 0
     ) { if (triDockEnabled) DOCK_GROUPS else 1 }
@@ -635,7 +641,7 @@ private fun DockRow(
             emptyList<AppInfo>()
         } else {
             val docked = slots.mapNotNull { it?.packageName }.toSet()
-            val vacant = (0 until DOCK_SLOTS_PER_GROUP).count { slot ->
+            val vacant = (0 until visibleColumns).count { slot ->
                 slots.getOrNull(slot) == null
             }
             apps.filter { it.packageName !in docked }
@@ -645,6 +651,7 @@ private fun DockRow(
     }
 
     GlassSurface(
+        glass    = dockGlassCapsule,
         shape    = if (dockGlassCapsule) RoundedCornerShape(28.dp) else RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -705,7 +712,7 @@ private fun DockRow(
                         }
                 ) {
                     var vacantOrdinal = 0
-                    for (slot in 0 until DOCK_SLOTS_PER_GROUP) {
+                    for (slot in 0 until visibleColumns) {
                         val index = page * DOCK_SLOTS_PER_GROUP + slot
                         val app   = slots.getOrNull(index)
                         if (app != null) {

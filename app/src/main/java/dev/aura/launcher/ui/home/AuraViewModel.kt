@@ -41,7 +41,7 @@ data class AuraUiState(
     val selectedTab:    NavigationTab    = NavigationTab.HOME,
     val apps:           List<AppInfo>    = emptyList(),
     // 12 slots (3 groups × 4), null = vacant
-    val dockSlots:      List<AppInfo?>   = List(12) { null },
+    val dockSlots:      List<AppInfo?>   = List(15) { null },
     val pendingDockAdd: AppInfo?         = null,
     val searchQuery:    String           = "",
     val searchResults:  List<AppInfo>    = emptyList(),
@@ -54,6 +54,7 @@ data class AuraUiState(
     val isSearching:    Boolean          = false,
     val settings:       AuraSettings     = AuraSettings(),
     val widgetIds:      List<Int>        = emptyList(),
+    val widgetHeights:  Map<Int, Int>    = emptyMap(),
     // Packages with an active notification; already empty when the
     // notificationDots setting is off, so the UI needs no extra gating.
     val notifiedPackages: Set<String>    = emptySet(),
@@ -83,6 +84,8 @@ sealed interface AuraEvent {
     data class SetNotifDots(val enabled: Boolean)       : AuraEvent
     data class AddWidget(val id: Int)                   : AuraEvent
     data class RemoveWidget(val id: Int)                : AuraEvent
+    data class ReorderWidgets(val ids: List<Int>)         : AuraEvent
+    data class SetWidgetHeight(val id: Int, val heightDp: Int) : AuraEvent
     data class SetSwipeDownAction(val action: String)   : AuraEvent
     data class SetDoubleTapAction(val action: String)   : AuraEvent
     data class SetColorTheme(val theme: String)         : AuraEvent
@@ -119,6 +122,7 @@ sealed interface AuraEvent {
     data class SetBatteryEta(val value: Boolean)                           : AuraEvent
     data class SetAudioMedia(val value: Boolean)                           : AuraEvent
     data class SetUse24HourClock(val value: Boolean)                       : AuraEvent
+    data class SetUnreadSummary(val value: Boolean)                         : AuraEvent
     // Dock (handoff §6B.3)
     data class SetTriDockEnabled(val value: Boolean)                       : AuraEvent
     data class SetDockColumns(val columns: Int)                            : AuraEvent
@@ -198,6 +202,10 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(widgetIds = ids) }
         }.launchIn(viewModelScope)
 
+        settingsRepo.widgetHeights.onEach { heights ->
+            _state.update { it.copy(widgetHeights = heights) }
+        }.launchIn(viewModelScope)
+
     }
 
     /** Places [pkg] into cell [index]. Returns false when the cell cannot take it: a full folder, or the same app. */
@@ -220,6 +228,7 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
     /** Tapping a cell places the pending app there, or completes a move or swap. */
     private fun handleHomeTap(index: Int) {
         val s = _state.value
+        if (s.settings.lockLayout) return
         s.pendingHomeAdd?.let { app ->
             if (placeHomeApp(index, app.packageName)) _state.update { it.copy(pendingHomeAdd = null) }
             return
@@ -300,6 +309,8 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             AuraEvent.PickWidget            -> viewModelScope.launch { _sideEffects.emit(SideEffect.PickWidget) }
             is AuraEvent.AddWidget          -> viewModelScope.launch { settingsRepo.addWidgetId(event.id) }
             is AuraEvent.RemoveWidget       -> viewModelScope.launch { settingsRepo.removeWidgetId(event.id) }
+            is AuraEvent.ReorderWidgets     -> viewModelScope.launch { settingsRepo.setWidgetOrder(event.ids) }
+            is AuraEvent.SetWidgetHeight    -> viewModelScope.launch { settingsRepo.setWidgetHeight(event.id, event.heightDp) }
             is AuraEvent.SetGridColumns     -> viewModelScope.launch { settingsRepo.setGridColumns(event.columns) }
             is AuraEvent.SetDarkTheme       -> viewModelScope.launch { settingsRepo.setDarkThemeMode(event.mode) }
             is AuraEvent.SetNotifDots       -> viewModelScope.launch { settingsRepo.setNotificationDots(event.enabled) }
@@ -313,13 +324,17 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             // Home (handoff §6B.1)
             is AuraEvent.SetShowHomeLabels -> viewModelScope.launch { settingsRepo.setShowHomeLabels(event.value) }
             is AuraEvent.SetShelfEnabled   -> viewModelScope.launch { settingsRepo.setShelfEnabled(event.value) }
-            is AuraEvent.SetLockLayout     -> viewModelScope.launch { settingsRepo.setLockLayout(event.value) }
+            is AuraEvent.SetLockLayout     -> {
+                if (event.value) _state.update { it.copy(pendingHomeAdd = null, movingHomeIndex = null) }
+                viewModelScope.launch { settingsRepo.setLockLayout(event.value) }
+            }
             is AuraEvent.SetHomeIconSize   -> viewModelScope.launch { settingsRepo.setHomeIconSize(event.value) }
             // At-a-Glance (handoff §6B.2)
             is AuraEvent.SetNextAlarm      -> viewModelScope.launch { settingsRepo.setNextAlarm(event.value) }
             is AuraEvent.SetBatteryEta     -> viewModelScope.launch { settingsRepo.setBatteryEta(event.value) }
             is AuraEvent.SetAudioMedia     -> viewModelScope.launch { settingsRepo.setAudioMedia(event.value) }
             is AuraEvent.SetUse24HourClock -> viewModelScope.launch { settingsRepo.setUse24HourClock(event.value) }
+            is AuraEvent.SetUnreadSummary   -> viewModelScope.launch { settingsRepo.setUnreadSummary(event.value) }
             // Dock (handoff §6B.3)
             is AuraEvent.SetTriDockEnabled  -> viewModelScope.launch { settingsRepo.setTriDockEnabled(event.value) }
             is AuraEvent.SetDockColumns     -> viewModelScope.launch { settingsRepo.setDockColumns(event.columns) }
@@ -336,18 +351,18 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             is AuraEvent.SetMathAndSettingsSearch -> viewModelScope.launch { settingsRepo.setMathAndSettingsSearch(event.value) }
             AuraEvent.ResetFrecencyStats ->
                 viewModelScope.launch { appRepo.resetFrecencyStats() }
-            is AuraEvent.StartHomeAdd       -> _state.update {
+            is AuraEvent.StartHomeAdd       -> if (!_state.value.settings.lockLayout) _state.update {
                 it.copy(pendingHomeAdd = event.app, movingHomeIndex = null, selectedTab = NavigationTab.HOME)
             }
-            is AuraEvent.BeginMoveHome      -> _state.update {
+            is AuraEvent.BeginMoveHome      -> if (!_state.value.settings.lockLayout) _state.update {
                 it.copy(movingHomeIndex = event.index, pendingHomeAdd = null)
             }
             is AuraEvent.TapHomeCell        -> handleHomeTap(event.index)
-            is AuraEvent.RemoveHomeCell     -> {
+            is AuraEvent.RemoveHomeCell     -> if (!_state.value.settings.lockLayout) {
                 commitHome { it[event.index] = null }
                 _state.update { st -> st.copy(movingHomeIndex = null) }
             }
-            is AuraEvent.RemoveFromFolder   -> commitHome { cells ->
+            is AuraEvent.RemoveFromFolder   -> if (!_state.value.settings.lockLayout) commitHome { cells ->
                 val cell = cells.getOrNull(event.index) ?: return@commitHome
                 val rest = cell.packages.filterNot { it == event.packageName }
                 cells[event.index] = if (rest.isEmpty()) null else HomeCell(rest)
@@ -356,22 +371,27 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(pendingHomeAdd = null, movingHomeIndex = null)
             }
             is AuraEvent.RotateDockGroup    -> {
+                if (!_state.value.settings.triDockEnabled) return
                 val cur      = _state.value.settings.activeDockGroup
                 val newGroup = ((cur + event.delta) % 3 + 3) % 3
                 // Optimistic update so animation snap is seamless
                 _state.update { it.copy(settings = it.settings.copy(activeDockGroup = newGroup)) }
                 viewModelScope.launch { settingsRepo.setDockGroup(newGroup) }
             }
-            is AuraEvent.StartDockAdd       -> _state.update {
+            is AuraEvent.StartDockAdd       -> if (!_state.value.settings.lockLayout) _state.update {
                 it.copy(pendingDockAdd = event.app, selectedTab = NavigationTab.HOME)
             }
             is AuraEvent.PlaceDockApp       -> {
+                if (_state.value.settings.lockLayout) return
                 val pending = _state.value.pendingDockAdd ?: return
-                val absIdx  = _state.value.settings.activeDockGroup * 4 + event.slotIndex
+                val settings = _state.value.settings
+                if (event.slotIndex !in 0 until settings.dockColumns.coerceIn(4, 5)) return
+                val group = if (settings.triDockEnabled) settings.activeDockGroup else 0
+                val absIdx  = group * 5 + event.slotIndex
                 _state.update { it.copy(pendingDockAdd = null) }
                 viewModelScope.launch { settingsRepo.setDockSlot(absIdx, pending.packageName) }
             }
-            is AuraEvent.RemoveFromDock     -> viewModelScope.launch {
+            is AuraEvent.RemoveFromDock     -> if (!_state.value.settings.lockLayout) viewModelScope.launch {
                 settingsRepo.setDockSlot(event.absIndex, null)
             }
             AuraEvent.CancelDockAdd         -> _state.update { it.copy(pendingDockAdd = null) }
