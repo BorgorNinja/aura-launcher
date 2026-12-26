@@ -1,19 +1,24 @@
 package dev.aura.launcher
 
 import android.app.WallpaperManager
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
-import android.appwidget.AppWidgetManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,16 +31,17 @@ import dev.aura.launcher.ui.home.AuraViewModel
 import dev.aura.launcher.ui.home.SideEffect
 import dev.aura.launcher.ui.navigation.NavigationTab
 import dev.aura.launcher.ui.theme.AuraTheme
-import dev.aura.launcher.widget.LocalWidgetHost
+import dev.aura.launcher.ui.widgets.WidgetProviderPickerSheet
 import dev.aura.launcher.widget.SafeAppWidgetHost
 import dev.aura.launcher.widget.WIDGET_HOST_ID
-import dev.aura.launcher.widget.widgetPickerIntent
+import dev.aura.launcher.widget.widgetHostOptions
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var vm: AuraViewModel
     private lateinit var widgetHost: SafeAppWidgetHost
+    private val widgetPickerVisible = mutableStateOf(false)
 
     // System Photo Picker: the user picks one image and the app receives only that
     // URI, so no READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE permission is needed.
@@ -43,33 +49,19 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> uri?.let { applyWallpaper(it) } }
 
-    // Tracks the widget ID allocated for the in-flight picker/configure flow.
-    // Read from this field, not result.data — the system picker/configure
-    // activity is not guaranteed to echo EXTRA_APPWIDGET_ID back on cancel,
-    // which previously meant a cancelled flow could never clean up the ID
-    // it had already allocated on the host.
+    // Tracks the ID allocated for the in-flight binding/configuration flow.
+    // Keep this field as the source of truth: platform activities are not
+    // guaranteed to echo EXTRA_APPWIDGET_ID back when the user cancels.
     private var pendingWidgetId: Int = -1
 
-    private val widgetPickerLauncher = registerForActivityResult(
+    private val widgetBindLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val id = pendingWidgetId
-        pendingWidgetId = -1
-        if (result.resultCode != RESULT_OK || id == -1) {
-            if (id != -1) runCatching { widgetHost.deleteAppWidgetId(id) }
-            return@registerForActivityResult
-        }
-        val info = AppWidgetManager.getInstance(this).getAppWidgetInfo(id)
-        if (info?.configure != null) {
-            pendingWidgetId = id
-            widgetConfigLauncher.launch(
-                Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
-                    component = info.configure
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                }
-            )
+        if (result.resultCode == RESULT_OK && id > 0) {
+            completeWidgetBinding(id)
         } else {
-            vm.onEvent(AuraEvent.AddWidget(id))
+            discardPendingWidget(id)
         }
     }
 
@@ -77,11 +69,11 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val id = pendingWidgetId
-        pendingWidgetId = -1
-        if (result.resultCode == RESULT_OK && id != -1) {
+        if (result.resultCode == RESULT_OK && id > 0) {
+            pendingWidgetId = -1
             vm.onEvent(AuraEvent.AddWidget(id))
-        } else if (id != -1) {
-            runCatching { widgetHost.deleteAppWidgetId(id) }
+        } else {
+            discardPendingWidget(id)
         }
     }
 
@@ -98,7 +90,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
 
-        vm         = ViewModelProvider(this, AuraViewModel.Factory(application))[AuraViewModel::class.java]
+        vm = ViewModelProvider(this, AuraViewModel.Factory(application))[AuraViewModel::class.java]
         widgetHost = SafeAppWidgetHost(this, WIDGET_HOST_ID)
 
         setContent {
@@ -109,12 +101,23 @@ class MainActivity : ComponentActivity() {
                 else    -> isSystemDark()
             }
             AuraTheme(darkTheme = dark, colorTheme = state.settings.colorTheme) {
-                MainScreen(
-                    state       = state,
-                    onEvent     = vm::onEvent,
-                    widgetHost  = widgetHost,
-                    onAddWidget = { launchWidgetPicker() }
-                )
+                Box(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+                    MainScreen(
+                        state = state,
+                        onEvent = vm::onEvent,
+                        widgetHost = widgetHost,
+                        onAddWidget = { launchWidgetPicker() }
+                    )
+                    if (widgetPickerVisible.value) {
+                        WidgetProviderPickerSheet(
+                            onDismiss = { widgetPickerVisible.value = false },
+                            onProviderSelected = { info ->
+                                widgetPickerVisible.value = false
+                                startWidgetBinding(info)
+                            }
+                        )
+                    }
+                }
             }
         }
 
@@ -123,7 +126,7 @@ class MainActivity : ComponentActivity() {
                 vm.sideEffects.collect { effect ->
                     when (effect) {
                         SideEffect.PickWallpaper -> requestWallpaperFromGallery()
-                        SideEffect.PickWidget    -> launchWidgetPicker()
+                        SideEffect.PickWidget -> launchWidgetPicker()
                     }
                 }
             }
@@ -171,17 +174,83 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Opens Aura's provider list instead of Android's OEM widget-picker Activity. */
     private fun launchWidgetPicker() {
-        try {
-            val intent = widgetPickerIntent(widgetHost)
-            pendingWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
-            widgetPickerLauncher.launch(intent)
-        } catch (error: Exception) {
-            val allocatedId = pendingWidgetId
-            pendingWidgetId = -1
-            if (allocatedId != -1) runCatching { widgetHost.deleteAppWidgetId(allocatedId) }
-            android.util.Log.w("AuraMainActivity", "Could not launch widget picker", error)
+        widgetPickerVisible.value = true
+    }
+
+    private fun startWidgetBinding(info: AppWidgetProviderInfo) {
+        if (pendingWidgetId != -1) return
+
+        val provider = info.provider
+        if (provider == null) {
+            Log.w(TAG, "Selected widget provider has no component")
+            return
         }
+
+        val id = runCatching { widgetHost.allocateAppWidgetId() }.getOrElse { error ->
+            Log.w(TAG, "Could not allocate an app-widget ID", error)
+            return
+        }
+        if (id <= 0) {
+            Log.w(TAG, "Android returned an invalid app-widget ID: $id")
+            return
+        }
+        pendingWidgetId = id
+
+        try {
+            val options = widgetHostOptions()
+            val manager = AppWidgetManager.getInstance(this)
+            if (manager.bindAppWidgetIdIfAllowed(id, provider, options)) {
+                completeWidgetBinding(id)
+            } else {
+                widgetBindLauncher.launch(
+                    Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
+                    }
+                )
+            }
+        } catch (error: Exception) {
+            discardPendingWidget(id)
+            Log.w(TAG, "Could not bind the selected widget provider", error)
+        }
+    }
+
+    /** Continues after direct binding or Android's explicit binding-consent screen. */
+    private fun completeWidgetBinding(id: Int) {
+        val info = runCatching {
+            AppWidgetManager.getInstance(this).getAppWidgetInfo(id)
+        }.getOrNull()
+        if (info == null) {
+            discardPendingWidget(id)
+            Log.w(TAG, "The selected widget was not bound (ID $id)")
+            return
+        }
+
+        val configure = info.configure
+        if (configure != null) {
+            try {
+                widgetConfigLauncher.launch(
+                    Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                        component = configure
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    }
+                )
+            } catch (error: Exception) {
+                discardPendingWidget(id)
+                Log.w(TAG, "Could not launch widget configuration for ID $id", error)
+            }
+        } else {
+            pendingWidgetId = -1
+            vm.onEvent(AuraEvent.AddWidget(id))
+        }
+    }
+
+    private fun discardPendingWidget(id: Int) {
+        if (pendingWidgetId == id) pendingWidgetId = -1
+        if (id > 0) runCatching { widgetHost.deleteAppWidgetId(id) }
     }
 
     private fun isSystemDark(): Boolean {
@@ -191,7 +260,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val STATE_PENDING_WIDGET_ID = "pending_widget_id"
+        private const val TAG = "AuraMainActivity"
     }
-
 }
-

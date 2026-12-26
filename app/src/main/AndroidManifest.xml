@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+    <!-- Required for Android's user-mediated app-widget binding flow. -->
+    <uses-permission android:name="android.permission.BIND_APPWIDGET"/>
 
     <!-- Package visibility: a launcher only needs to see apps that have a launcher
          activity, so declare that instead of the restricted QUERY_ALL_PACKAGES. -->
@@ -29,12 +31,10 @@
 
         <!--
             <profileable> tells ART this app may be profiled on production devices.
-            android:shell="false"  disables raw adb-shell profiling (keeps release
-            builds secure) while still allowing Play Store cloud profiles and the
-            androidx.profileinstaller library to install our baseline-prof.txt on
-            first launch.
-            tools:targetApi="q"    suppresses the API-29 lint warning without
-            raising minSdk — our minSdk stays at 26 (Android 8).
+            android:shell="false" disables raw adb-shell profiling while still
+            allowing Play Store cloud profiles and baseline-profile installation.
+            tools:targetApi="q" suppresses the API-29 lint warning without raising
+            minSdk (which remains Android 8 / API 26).
         -->
         <profileable
             android:shell="false"
