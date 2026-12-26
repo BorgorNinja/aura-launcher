@@ -1,6 +1,7 @@
 package dev.aura.launcher.util
 
 import android.app.WallpaperColors
+import androidx.annotation.RequiresApi
 import android.app.WallpaperManager
 import android.os.Build
 import android.os.Handler
@@ -52,8 +53,19 @@ fun rememberLightWallpaper(): Boolean {
     return light
 }
 
-private fun WallpaperColors?.hasDarkTextHint(): Boolean =
-    this != null && (colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+/**
+ * Whether these colours describe a light wallpaper. API 31 exposes the platform's dark-text hint;
+ * on API 27 to 30 the primary colour's luminance decides.
+ */
+@RequiresApi(27)
+private fun WallpaperColors?.hasDarkTextHint(): Boolean {
+    if (this == null) return false
+    return if (Build.VERSION.SDK_INT >= 31) {
+        (colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+    } else {
+        primaryColor.luminance() > 0.5f
+    }
+}
 
 /**
  * A soft tint over the top and bottom edges, the opposite of the label colour, behind the

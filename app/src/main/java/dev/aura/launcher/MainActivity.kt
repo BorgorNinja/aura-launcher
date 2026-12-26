@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.appwidget.AppWidgetManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
@@ -86,6 +87,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // The launcher is the Home app, so back on its root must never finish the Activity.
+        // This callback is registered first, so any Compose BackHandler registered later
+        // (drawer, settings, folders) still takes priority while it is enabled.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = Unit
+        })
         pendingWidgetId = savedInstanceState?.getInt(STATE_PENDING_WIDGET_ID, -1) ?: -1
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
@@ -185,9 +193,5 @@ class MainActivity : ComponentActivity() {
         private const val STATE_PENDING_WIDGET_ID = "pending_widget_id"
     }
 
-    @Deprecated("Suppress system back on launcher root, delegate to dispatcher")
-    override fun onBackPressed() {
-        onBackPressedDispatcher.onBackPressed()
-    }
 }
 
