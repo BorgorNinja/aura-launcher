@@ -56,9 +56,15 @@
             <!-- Single component carrying MAIN + HOME + LAUNCHER + DEFAULT.
                  Stock Android finds this via queryIntentActivities(MAIN+LAUNCHER)
                  for drawers and MAIN+HOME+DEFAULT for the HOME role, but some OEM
-                 shells enumerate PackageInfo.activities and/or look for HOME and
-                 LAUNCHER on the same component. Keeping one real activity avoids
-                 duplicate drawer icons and satisfies those query styles. -->
+                 shells (HyperOS/MiuiHome and its default-home picker) enumerate
+                 PackageInfo.activities — which excludes activity-aliases — and/or
+                 look for HOME+LAUNCHER on the same component. An alias-only
+                 LAUNCHER entry (the former .LauncherEntry) is invisible to those
+                 loaders, so Aura vanished from the Poco drawer and picker even
+                 though the manifest was stock-correct. Consolidating here keeps
+                 exactly ONE LAUNCHER component (no duplicate drawer icons, unlike
+                 adding LAUNCHER here while keeping the alias) and satisfies every
+                 query style with the real activity. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.HOME"/>
