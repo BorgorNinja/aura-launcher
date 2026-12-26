@@ -53,6 +53,24 @@ The GitHub Actions build compiles both debug flavors and runs lint for both. A s
 - **Platform APIs:** PackageManager/LauncherApps, AppWidgetHost, RoleManager, MediaSessionManager and public Android intents
 - **Performance:** density-aware icon caching, lazy drawer content and Baseline Profile support
 
+
+## Performance measurements
+
+The repository includes Android Macrobenchmark coverage for cold startup and
+opening/closing the app drawer. Run it on a connected Android 9+ device:
+
+```bash
+./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest
+```
+
+For a 120 Hz assessment, use a device with a 120 Hz display, keep its refresh-rate
+setting fixed during the run, and record the device model, Android version, and
+selected refresh rate alongside the benchmark output. The test reports startup and
+frame-timing metrics. CI compiles the macrobenchmark APK with
+`:baselineprofile:assembleBenchmarkRelease`; it does not run device benchmarks or
+claim a 120 Hz measurement. Baseline-profile generation is a separate device-backed
+workflow and is not implied by these Macrobenchmark results.
+
 ## Privacy notes
 
 - The `public` flavor does not declare `INTERNET`, `REQUEST_INSTALL_PACKAGES`, Accessibility Service or Notification Listener components.

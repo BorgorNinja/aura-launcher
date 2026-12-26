@@ -76,8 +76,11 @@ jobs:
 
       # Compile the opt-in full flavor too. The public build alone cannot catch
       # source-set or manifest errors in updater, media-session, and listener code.
-      - name: Build full flavor and lint
-        run: ./gradlew assembleFullDebug lintFullDebug --continue
+      # Build only the macrobenchmark APK here: the aggregate :baselineprofile:assemble
+      # task also invokes connected baseline-profile collection, which needs a device
+      # and a BaselineProfileRule. CI compiles instrumentation but does not collect profiles.
+      - name: Build full flavor, lint, and macrobenchmark APK
+        run: ./gradlew assembleFullDebug lintFullDebug :baselineprofile:assembleBenchmarkRelease --continue
 
       # Play Protect guard: fail the build if a public APK regains special-access
       # permissions or the updater / hidden-API code. Checks the merged manifest

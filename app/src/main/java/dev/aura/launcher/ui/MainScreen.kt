@@ -2,6 +2,8 @@ package dev.aura.launcher.ui
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
@@ -32,6 +34,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.aura.launcher.ui.animation.LocalAuraAnimatedVisibilityScope
+import dev.aura.launcher.ui.animation.LocalAuraSharedTransitionScope
 import dev.aura.launcher.ui.drawer.DrawerScreen
 import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
@@ -96,6 +100,7 @@ private suspend fun AnchoredDraggableState<SheetValue>.animateSheetTo(rest: Shee
  * Pulling down from Home settles on the Shade anchor, which runs the swipe-down action
  * and springs back. Settings is a full-screen overlay.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MainScreen(
     state:       AuraUiState,
@@ -275,10 +280,12 @@ fun MainScreen(
         }
     }
 
-    CompositionLocalProvider(
-        LocalWidgetHost provides widgetHost,
-        LocalLightWallpaper provides lightWallpaper
-    ) {
+    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+        CompositionLocalProvider(
+            LocalWidgetHost provides widgetHost,
+            LocalLightWallpaper provides lightWallpaper,
+            LocalAuraSharedTransitionScope provides this
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -324,24 +331,33 @@ fun MainScreen(
                     } else {
                         Box(Modifier.fillMaxSize())
                     }
-                    else       -> HomeTab(state = state, onEvent = onEvent)
+                    else       -> HomeTab(state = state, onEvent = onEvent, searchPillVisible = !drawerVisible)
                 }
             }
 
             // Layer 1: the app drawer. Its offset is the sheet's anchored position.
-            if (drawerVisible) {
-                DrawerScreen(
-                    state    = state,
-                    onEvent  = onEvent,
-                    autoFocusSearch = sheet.targetValue == SheetValue.Drawer &&
-                        (pillOpened || state.settings.autoOpenKeyboardOnSwipeUp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val offset = sheet.offset
-                            translationY = if (offset.isNaN()) screenHeightPx else offset
-                        }
-                )
+            // AnimatedVisibility keeps its search field in the shared-transition tree
+            // for the exit frame, so the Home pill can receive the returning bounds.
+            AnimatedVisibility(
+                visible = drawerVisible,
+                modifier = Modifier.fillMaxSize(),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                CompositionLocalProvider(LocalAuraAnimatedVisibilityScope provides this) {
+                    DrawerScreen(
+                        state    = state,
+                        onEvent  = onEvent,
+                        autoFocusSearch = sheet.targetValue == SheetValue.Drawer &&
+                            (pillOpened || state.settings.autoOpenKeyboardOnSwipeUp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val offset = sheet.offset
+                                translationY = if (offset.isNaN()) screenHeightPx else offset
+                            }
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -352,6 +368,7 @@ fun MainScreen(
             ) {
                 SettingsScreen(state = state, onEvent = onEvent)
             }
+        }
         }
     }
 }

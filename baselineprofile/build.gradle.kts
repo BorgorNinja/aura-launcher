@@ -14,6 +14,10 @@ android {
         minSdk = 28
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // The app has a "distribution" flavor dimension; benchmark only the
+        // privacy-first public variant so Gradle can select its tested APK.
+        missingDimensionStrategy("distribution", "public")
     }
 
     // Points the plugin at the module whose baseline profile we are generating.
