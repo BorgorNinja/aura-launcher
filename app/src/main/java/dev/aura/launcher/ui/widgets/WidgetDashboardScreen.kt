@@ -96,10 +96,7 @@ fun WidgetDashboardScreen(
         infosLoaded = true
     }
 
-    // Display order for Reorder. AuraViewModel/AuraSettings expose no reorder
-    // event yet (only AddWidget/RemoveWidget), so moves apply to this session
-    // list only; a new VM list (add/remove) re-syncs it. Persisting needs a
-    // ReorderWidgets event + SettingsRepository setter (cross-file dep).
+    // Order is kept in DataStore through AuraViewModel and survives relaunches.
     var displayedIds by remember { mutableStateOf(state.widgetIds) }
     LaunchedEffect(state.widgetIds) { displayedIds = state.widgetIds; infosLoaded = false }
 
@@ -130,6 +127,10 @@ fun WidgetDashboardScreen(
                     style    = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
+                if (dev.aura.launcher.BuildConfig.SPECIAL_ACCESS_FEATURES) {
+                    NowPlayingCard()
+                    NotificationDigestCard(enabled = state.settings.unreadSummary)
+                }
 
                 if (displayedIds.isEmpty() || host == null) {
                     WidgetEmptyState(onAdd = onAddWidget)
@@ -145,6 +146,8 @@ fun WidgetDashboardScreen(
                                     widgetId = widgetId,
                                     info     = info,
                                     label    = label,
+                                    initialHeightDp = state.widgetHeights[widgetId] ?: info.minHeight.coerceIn(80, 400),
+                                    onHeightChanged = { onEvent(AuraEvent.SetWidgetHeight(widgetId, it)) },
                                     isFirst  = index == 0,
                                     isLast   = index == displayedIds.lastIndex,
                                     onMoveUp = {
@@ -153,6 +156,7 @@ fun WidgetDashboardScreen(
                                             displayedIds = displayedIds.toMutableList().also { list ->
                                                 val swap = list[i - 1]; list[i - 1] = list[i]; list[i] = swap
                                             }
+                                            onEvent(AuraEvent.ReorderWidgets(displayedIds))
                                         }
                                     },
                                     onMoveDown = {
@@ -161,6 +165,7 @@ fun WidgetDashboardScreen(
                                             displayedIds = displayedIds.toMutableList().also { list ->
                                                 val swap = list[i + 1]; list[i + 1] = list[i]; list[i] = swap
                                             }
+                                            onEvent(AuraEvent.ReorderWidgets(displayedIds))
                                         }
                                     },
                                     onRemove = {
@@ -203,6 +208,8 @@ private fun HostedWidget(
     widgetId:   Int,
     info:       AppWidgetProviderInfo,
     label:      String,
+    initialHeightDp: Int,
+    onHeightChanged: (Int) -> Unit,
     isFirst:    Boolean,
     isLast:     Boolean,
     onMoveUp:   () -> Unit,
@@ -214,18 +221,23 @@ private fun HostedWidget(
     var createFailed     by remember { mutableStateOf(false) }
     var showMenu         by remember { mutableStateOf(false) }
     var showRemoveDialog by remember { mutableStateOf(false) }
-    val minHeight = info.minHeight.coerceIn(80, 400)
+    val minHeight = info.minHeight.coerceIn(80, 1200)
 
     // Allocated height, adjustable from the long-press menu (Resize).
-    // Per-widget size persistence needs a ViewModel/settings dep
-    // (session-only for now, keyed by widget id).
+    // The selected height is persisted through DataStore and sent to the widget host.
     val resizeFloorDp = minHeight.toFloat()
-    val resizeCeilDp  = 400f.coerceAtLeast(resizeFloorDp)
-    var heightDp by remember(widgetId) { mutableFloatStateOf(minHeight.toFloat()) }
-    // Note: there is no AppWidgetManager.updateAppWidgetSize API — provider
-    // sizing happens through the host view's size options on bind/launcher
-    // resize (see WidgetHost), so the Resize menu only adjusts the local
-    // card height (heightDp below), clamped to the provider's range.
+    val resizeCeilDp  = 1200f.coerceAtLeast(resizeFloorDp)
+    var heightDp by remember(widgetId) {
+        mutableFloatStateOf(initialHeightDp.toFloat().coerceIn(resizeFloorDp, resizeCeilDp))
+    }
+    LaunchedEffect(initialHeightDp) {
+        heightDp = initialHeightDp.toFloat().coerceIn(resizeFloorDp, resizeCeilDp)
+    }
+    val availableWidthDp = (LocalConfiguration.current.screenWidthDp - 48).coerceAtLeast(110)
+    val hostViewState = remember(widgetId) { mutableStateOf<SafeAppWidgetHostView?>(null) }
+    LaunchedEffect(widgetId, heightDp, availableWidthDp, hostViewState.value) {
+        hostViewState.value?.updateSize(availableWidthDp, heightDp.toInt())
+    }
 
     if (createFailed) {
         WidgetErrorCard(onRemove = onRemove)
@@ -251,11 +263,15 @@ private fun HostedWidget(
                         // RemoteViews inflation failures cannot propagate and kill the Activity.
                         (host.createView(ctx, widgetId, info) as SafeAppWidgetHostView).also {
                             it.onError = { createFailed = true }
+                            hostViewState.value = it
                         }
                     } catch (e: Exception) {
                         createFailed = true
                         android.view.View(ctx)
                     }
+                },
+                update = { view ->
+                    (view as? SafeAppWidgetHostView)?.let { hostViewState.value = it }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -321,6 +337,7 @@ private fun HostedWidget(
                     onClick  = {
                         showMenu = false
                         heightDp = (heightDp - 80f).coerceAtLeast(resizeFloorDp)
+                        onHeightChanged(heightDp.toInt())
                     }
                 )
                 WidgetMenuRow(
@@ -330,6 +347,7 @@ private fun HostedWidget(
                     onClick  = {
                         showMenu = false
                         heightDp = (heightDp + 80f).coerceAtMost(resizeCeilDp)
+                        onHeightChanged(heightDp.toInt())
                     }
                 )
                 Spacer(Modifier.height(16.dp))

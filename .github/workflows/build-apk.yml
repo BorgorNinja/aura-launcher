@@ -74,6 +74,11 @@ jobs:
             -PversionCode=${{ github.run_number }} \
             -PversionName=1.0.${{ github.run_number }} 2>&1 | tee build.log
 
+      # Compile the opt-in full flavor too. The public build alone cannot catch
+      # source-set or manifest errors in updater, media-session, and listener code.
+      - name: Build full flavor and lint
+        run: ./gradlew assembleFullDebug lintFullDebug --continue
+
       # Play Protect guard: fail the build if a public APK regains special-access
       # permissions or the updater / hidden-API code. Checks the merged manifest
       # (aapt2) and every classes*.dex.

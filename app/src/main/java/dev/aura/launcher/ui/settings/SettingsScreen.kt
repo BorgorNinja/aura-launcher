@@ -520,6 +520,15 @@ private fun SettingsContent(
                     checked  = settings.use24HourClock,
                     onToggle = { onEvent(AuraEvent.SetUse24HourClock(it)) }
                 )
+                if (BuildConfig.SPECIAL_ACCESS_FEATURES) {
+                    SettingsRowToggle(
+                        icon     = Icons.Default.Notifications,
+                        title    = "Notification Summary",
+                        subtitle = "Show an active-notification count on the −1 Shelf",
+                        checked  = settings.unreadSummary,
+                        onToggle = { onEvent(AuraEvent.SetUnreadSummary(it)) }
+                    )
+                }
             }
 
             Spacer(Modifier.height(16.dp))

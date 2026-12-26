@@ -42,7 +42,7 @@ import dev.aura.launcher.util.LightWallpaperLabelShadow
 private val LabelShadow = Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)
 
 /**
- * The Home workspace grid: [HomeCell.COLUMNS] × [HomeCell.ROWS]. When [editing] is true,
+ * The Home workspace grid reflows its persisted cells into [columns] columns. When [editing] is true,
  * a tap means "place or move here" instead of "open".
  */
 @Composable
@@ -61,6 +61,7 @@ fun HomeGrid(
     // (see cross-file dependency in the HomeTab report) — then HomeTab passes it through.
     showLabels: Boolean = true,
     iconScale: Float = 1f,
+    columns: Int = HomeCell.COLUMNS,
     // Long-press on an empty cell: the cells cover most of the canvas, so the
     // parent Box in HomeTab never sees those gestures — route them here instead.
     onLongPressEmpty: () -> Unit = {},
@@ -68,30 +69,37 @@ fun HomeGrid(
 ) {
     val labels = remember(apps) { apps.associate { it.packageName to it.label } }
 
+    val safeColumns = columns.coerceIn(3, 6)
+    val rows = (cells.size + safeColumns - 1) / safeColumns
+
     Column(modifier = modifier) {
-        for (row in 0 until HomeCell.ROWS) {
+        for (row in 0 until rows) {
             Row(
                 modifier          = Modifier.fillMaxWidth().weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                for (col in 0 until HomeCell.COLUMNS) {
-                    val index = row * HomeCell.COLUMNS + col
-                    HomeCellView(
-                        cell         = cells.getOrNull(index),
-                        index        = index,
-                        labels       = labels,
-                        pm           = pm,
-                        editing      = editing,
-                        moving       = movingIndex == index,
-                        onTap        = onTap,
-                        onLaunch     = onLaunch,
-                        onLongPress  = onLongPress,
-                        onOpenFolder = onOpenFolder,
-                        showLabels   = showLabels,
-                        iconScale    = iconScale,
-                        onLongPressEmpty = onLongPressEmpty,
-                        modifier     = Modifier.weight(1f).fillMaxHeight()
-                    )
+                for (col in 0 until safeColumns) {
+                    val index = row * safeColumns + col
+                    if (index < cells.size) {
+                        HomeCellView(
+                            cell         = cells[index],
+                            index        = index,
+                            labels       = labels,
+                            pm           = pm,
+                            editing      = editing,
+                            moving       = movingIndex == index,
+                            onTap        = onTap,
+                            onLaunch     = onLaunch,
+                            onLongPress  = onLongPress,
+                            onOpenFolder = onOpenFolder,
+                            showLabels   = showLabels,
+                            iconScale    = iconScale,
+                            onLongPressEmpty = onLongPressEmpty,
+                            modifier     = Modifier.weight(1f).fillMaxHeight()
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f).fillMaxHeight())
+                    }
                 }
             }
         }

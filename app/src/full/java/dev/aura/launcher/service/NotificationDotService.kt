@@ -10,7 +10,6 @@ import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 /**
  * Notification-access listener that tracks which installed packages
@@ -32,9 +31,7 @@ class NotificationDotService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (isBadgeable(sbn)) {
-            _activePackages.update { it + sbn.packageName }
-        }
+        refreshFromActiveNotifications()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -47,12 +44,14 @@ class NotificationDotService : NotificationListenerService() {
         super.onListenerDisconnected()
         _connected.value = false
         _activePackages.value = emptySet()
+        _activeNotificationCount.value = 0
     }
 
     private fun refreshFromActiveNotifications() {
-        _activePackages.value = runCatching {
-            activeNotifications.filter { isBadgeable(it) }.map { it.packageName }.toSet()
-        }.getOrDefault(emptySet())
+        val eligible = runCatching { activeNotifications.filter { isBadgeable(it) } }
+            .getOrDefault(emptyList())
+        _activePackages.value = eligible.map { it.packageName }.toSet()
+        _activeNotificationCount.value = eligible.size
     }
 
     /**
@@ -74,12 +73,16 @@ class NotificationDotService : NotificationListenerService() {
         private val _activePackages = MutableStateFlow<Set<String>>(emptySet())
 
         private val _connected = MutableStateFlow(false)
+        private val _activeNotificationCount = MutableStateFlow(0)
 
         /** True while the system has this listener bound (access granted + service alive). */
         val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
         /** Packages with at least one active, badge-worthy notification. */
         val activePackages: StateFlow<Set<String>> = _activePackages.asStateFlow()
+
+        /** Count only; notification title, text and content are never persisted. */
+        val activeNotificationCount: StateFlow<Int> = _activeNotificationCount.asStateFlow()
 
         fun isEnabled(context: Context): Boolean {
             val flat = Settings.Secure.getString(

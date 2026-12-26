@@ -20,6 +20,7 @@ data class AuraSettings(
     val nextAlarm:        Boolean = true,            // next-alarm chip
     val batteryEta:       Boolean = true,            // battery / charge-ETA chip
     val audioMedia:       Boolean = true,            // audio-output chip
+    val unreadSummary:    Boolean = true,            // full flavor: RAM-only notification count
     val use24HourClock:   Boolean = false,           // 24h vs 12h Glance clock
     // ── Dock (handoff §6B.3) ──────────────────────────────────────────────
     val triDockEnabled:   Boolean = true,            // 3-group tri-dock vs single dock

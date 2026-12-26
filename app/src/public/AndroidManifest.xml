@@ -1,16 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-    <!-- The public build intentionally excludes Accessibility and Notification
-         Listener services to avoid requesting sensitive special access. -->
-    <application>
-        <service
-            android:name=".service.LockScreenService"
-            tools:node="remove" />
-        <service
-            android:name=".service.NotificationDotService"
-            tools:node="remove" />
-    </application>
-    <!-- Public builds never declare INTERNET, REQUEST_INSTALL_PACKAGES or a
-         FileProvider: the in-app updater lives only in src/full. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Public distribution intentionally has no special-access services. -->
 </manifest>

@@ -1,206 +1,66 @@
 # Aura Launcher
 
-A high-performance, privacy-first Android launcher built with Jetpack Compose and Material 3 Expressive. Designed to be compiled entirely from the command line — no Android Studio required.
+Aura is an offline-first Android launcher built with Kotlin, Jetpack Compose and Material 3. Its Quiet Canvas layout uses a left-side widget shelf, a focused Home workspace, an upward app drawer, a label-free dock and one bottom-anchored app search.
 
-[![Build](https://github.com/BorgorNinja/aura-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/BorgorNinja/aura-launcher/actions/workflows/build.yml)
+[![Build](https://github.com/BorgorNinja/aura-launcher/actions/workflows/build-apk.yml/badge.svg)](https://github.com/BorgorNinja/aura-launcher/actions/workflows/build-apk.yml)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen)](https://developer.android.com/about/versions/oreo)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-blue)](https://kotlinlang.org)
 [![Material 3](https://img.shields.io/badge/Material-3%20Expressive-purple)](https://m3.material.io)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
----
+## Interface
 
-## Screenshots
+- **Aura Shelf** — swipe left from Home for Android app widgets. Widget order and selected heights are saved locally.
+- **Home** — configurable 3–6 column app grid, folders, long-press placement and a 4/5-column dock. Layout locking prevents Home and dock edits.
+- **App drawer** — swipe up for ranked offline app search, shortcuts, settings deep-links, calculator/unit conversion, A–Z navigation and optional suggestions.
+- **Aura Glance** — local time/date, next alarm, battery and audio indicators using Android platform APIs.
+- **Wallpaper continuity** — the Home, shelf, dock and drawer can remain visually connected through transparent surfaces and a contrast scrim.
+- **Themes and settings** — palette, light/dark/system appearance, grid dimensions, dock behavior and search behavior are stored in DataStore.
 
-> Home screen · App drawer · Settings · Widget dashboard
+## Distribution flavors
 
-*(Add screenshots here after first device install)*
+The project deliberately separates the public build from optional special-access features.
 
----
+| Flavor | Included | Not included |
+|---|---|---|
+| `public` | Home, drawer, local search, widgets, themes and standard launcher behavior | Internet/updater, Accessibility Service, Notification Listener and media-session controls |
+| `full` | Public features plus updater, optional lock-screen/notification services, Now Playing and count-only notification summary | No notification message content is saved by the summary |
 
-## Features
+The public flavor is designed to keep the updater and special-access service implementations out of its source set and merged manifest. The full flavor requests the additional manifest surface it needs. Users must explicitly grant Android's relevant special access before those features work.
 
-- **Pure Compose UI** — zero XML layout inflation, no ViewBinding
-- **Material 3 Dynamic Color** — Monet engine via local system API, no network call
-- **Offline-first** — no `INTERNET` permission, ever
-- **LRU Icon Cache** — icons decoded once per process and held in RAM, no scroll stutter
-- **Local SQLite search** — instant ranked app search via Room, no external index
-- **Alphabetical drawer** — section headers and right-side letter index with animated scroll
-- **Heuristic categories** — derived from `ApplicationInfo.category` (API 26), no metadata API
-- **Custom gesture system** — swipe up to open drawer with spring animation, swipe down to close
-- **Widget hosting** — `AppWidgetHost` infrastructure for adding home screen widgets
-- **Settings** — grid columns, theme (light/dark/system), notification dots, wallpaper picker
-- **Dock** — 4 most-launched apps auto-populated, pinned above bottom nav
-- **R8 full mode** — aggressive dead-code elimination, target APK under 3 MB
+## Build
 
----
+Requirements: JDK 17 and Android SDK 35.
+
+```bash
+./gradlew assemblePublicDebug
+./gradlew assembleFullDebug
+```
+
+Optional lint checks:
+
+```bash
+./gradlew lintPublicDebug lintFullDebug
+```
+
+The GitHub Actions build compiles both debug flavors and runs lint for both. A signed public release is produced only when the repository's signing-keystore secrets are configured.
 
 ## Architecture
 
-```
-app/src/main/java/dev/aura/launcher/
-├── AuraApplication.kt           # App entry — warms icon cache on boot
-├── MainActivity.kt              # Single Activity; handles wallpaper + uninstall intents
-│
-├── data/
-│   ├── cache/
-│   │   ├── AppDao.kt            # Room DAO — search, upsert, launch tracking
-│   │   ├── AppDatabase.kt       # Room DB singleton
-│   │   └── AppIndexCache.kt     # Background PackageManager → Room warm-up
-│   ├── model/
-│   │   ├── AppInfo.kt           # Room @Entity — package, label, category, launch count
-│   │   └── AuraSettings.kt      # Settings data class (grid, theme, dots)
-│   └── repository/
-│       ├── AppRepository.kt     # Launch, uninstall, app info, icon loading
-│       └── SettingsRepository.kt # DataStore-backed settings persistence
-│
-├── gesture/
-│   └── GestureHandler.kt        # GestureDetector wrapper — swipe/double-tap/long-press
-│
-├── ui/
-│   ├── MainScreen.kt            # Root composable — bottom nav + AnimatedContent tab host
-│   ├── drawer/
-│   │   └── DrawerScreen.kt      # App grid + alphabetical index + search
-│   ├── home/
-│   │   ├── AuraViewModel.kt     # Unified state + SharedFlow side effects
-│   │   └── HomeTab.kt           # Clock, search pill, dock, swipe gesture
-│   ├── navigation/
-│   │   └── NavigationTab.kt     # HOME | WIDGETS | APPS | SETTINGS enum
-│   ├── settings/
-│   │   └── SettingsScreen.kt    # Material You settings with DataStore persistence
-│   ├── theme/
-│   │   └── AuraTheme.kt         # Dynamic color via Monet, falls back to M3 defaults
-│   ├── util/
-│   │   └── AppIconLoader.kt     # Cache-backed icon composable via produceState
-│   └── widgets/
-│       └── WidgetDashboardScreen.kt # Widget host tab
-│
-├── util/
-│   └── IconCache.kt             # LruCache<String, ImageBitmap> — 150 icons, process-scoped
-│
-└── widget/
-    ├── AuraWidgetReceiver.kt    # BroadcastReceiver for APPWIDGET_HOST_RESTORED
-    └── WidgetHost.kt            # AppWidgetHost lifecycle wrapper for Compose
-```
+- **UI:** Jetpack Compose, Material 3, Activity Compose
+- **State:** ViewModel, StateFlow and SharedFlow
+- **Local persistence:** Room for the installed-app index and time/audio context buckets (explicit 1→2 migration); DataStore Preferences for launcher settings, Home layout, dock slots and widget layout
+- **Platform APIs:** PackageManager/LauncherApps, AppWidgetHost, RoleManager, MediaSessionManager and public Android intents
+- **Performance:** density-aware icon caching, lazy drawer content and Baseline Profile support
 
----
+## Privacy notes
 
-## Stack
-
-| Layer | Technology |
-|---|---|
-| Language | Kotlin 2.0.21 |
-| UI | Jetpack Compose + Material 3 |
-| State | ViewModel + StateFlow + SharedFlow |
-| Local DB | Room 2.6.1 (SQLite) |
-| Settings | DataStore Preferences 1.1.1 |
-| Build | Gradle 8.9 Kotlin DSL + KSP |
-| Min SDK | API 26 (Android 8.0) |
-| Target SDK | API 34 |
-| Obfuscation | R8 full mode |
-
----
-
-## Building from CLI (Termux / Debian / Ubuntu)
-
-### 1. Bootstrap the SDK
-
-```bash
-chmod +x setup_sdk.sh && ./setup_sdk.sh
-source ~/.bashrc
-```
-
-This downloads `cmdline-tools`, `platform-tools`, `build-tools;35.0.0`, and `platforms;android-35`, and generates the Gradle wrapper.
-
-### 2. Configure signing
-
-```bash
-cp keystore.properties.template keystore.properties
-make generate-keystore   # or fill keystore.properties manually
-cp local.properties.template local.properties
-# edit local.properties → set sdk.dir to your ANDROID_SDK_ROOT
-```
-
-### 3. Build
-
-```bash
-make build          # assembleRelease
-make install        # push + pm install to connected device
-make build-debug    # assembleDebug
-make clean          # wipe build outputs
-```
-
-Or directly:
-
-```bash
-./gradlew assembleRelease
-adb install app/build/outputs/apk/release/app-release.apk
-```
-
-### Low-RAM environments (≤ 4 GB)
-
-Reduce JVM heap in `gradle.properties`:
-
-```properties
-org.gradle.jvmargs=-Xmx768m -Xms128m
-```
-
-Add swap if R8 OOMs:
-
-```bash
-fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
-```
-
----
-
-## Granting Widget Permission
-
-`BIND_APPWIDGET` is a system-level permission. On first widget use, Android will prompt the user. Alternatively grant via adb:
-
-```bash
-adb shell appwidget grantbind --package dev.aura.launcher --user 0
-```
-
----
-
-## Makefile Targets
-
-| Target | Description |
-|---|---|
-| `make build` | Release APK via `assembleRelease` |
-| `make build-debug` | Debug APK |
-| `make install` | Build + push + `pm install` |
-| `make install-debug` | Debug install |
-| `make clean` | Delete build outputs |
-| `make lint` | Run lint checks |
-| `make sign` | Verify release APK signature |
-| `make log` | `adb logcat` filtered to Aura |
-| `make size` | APK size breakdown via `apkanalyzer` |
-| `make generate-keystore` | Interactive keystore generator |
-
----
-
-## Privacy
-
-- No `INTERNET` permission — the APK cannot make any network request
-- No analytics, no crash reporting, no ads
-- All app metadata derived locally via `PackageManager`
-- Settings stored in DataStore on-device only
-- Icon cache lives in process memory only — cleared on reboot
-
----
-
-## Roadmap
-
-- [ ] Icon pack support (query installed packs via `PackageManager`)
-- [ ] Notification dot rendering via `NotificationListenerService`
-- [ ] Persistent widget layout (save/restore `appWidgetId` list)
-- [ ] Folder support on home screen
-- [ ] Custom dock app pinning in settings
-- [ ] Swipe-down notification shade shortcut
-
----
+- The `public` flavor does not declare `INTERNET`, `REQUEST_INSTALL_PACKAGES`, Accessibility Service or Notification Listener components.
+- The `full` flavor adds internet access for its updater and includes optional special-access features.
+- Search ranking, calculator/unit conversion, and time-of-day/headset-aware suggestions run locally.
+- The notification summary exposes a count of active notifications only; notification text and titles are not saved.
+- App lists, widget order, dock positions and launcher settings are stored on-device.
 
 ## License
 
-MIT — see [LICENSE](LICENSE)
+MIT — see [LICENSE](LICENSE).

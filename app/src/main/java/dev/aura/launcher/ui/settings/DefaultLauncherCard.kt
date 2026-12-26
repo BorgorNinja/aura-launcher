@@ -67,6 +67,11 @@ object DefaultLauncherSupport {
                 return roles.createRequestRoleIntent(RoleManager.ROLE_HOME)
             }
         }
+        return homeSettingsIntent(context)
+    }
+
+    /** OEM fallback used when a RoleManager request returns without changing the default. */
+    fun homeSettingsIntent(context: Context): Intent {
         val homeSettings = Intent(Settings.ACTION_HOME_SETTINGS)
         val resolves = if (Build.VERSION.SDK_INT >= 33) {
             context.packageManager.resolveActivity(
@@ -107,6 +112,13 @@ fun DefaultLauncherCard() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         isDefault = DefaultLauncherSupport.isDefaultHome(context)
+        // Some OEM RoleManager surfaces close successfully without applying the
+        // role. Recheck, then send the user to the explicit Home settings page.
+        if (!isDefault) {
+            runCatching {
+                context.startActivity(DefaultLauncherSupport.homeSettingsIntent(context))
+            }
+        }
     }
 
     if (isDefault) {

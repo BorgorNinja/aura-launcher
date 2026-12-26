@@ -88,6 +88,7 @@ import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
@@ -95,6 +96,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Settings
@@ -148,16 +150,23 @@ fun DrawerScreen(
     }
 
     // Deduplicated Suggested row: top frecency, excluding the active dock group
-    // (3 groups x 4 slots; group comes from state.settings.activeDockGroup).
-    val activeDockGroup = state.settings.activeDockGroup.coerceIn(0, 2)
-    val activeDockPackages = remember(state.dockSlots, activeDockGroup) {
-        state.dockSlots.drop(activeDockGroup * 4).take(4)
-            .mapNotNull { it?.packageName }.toSet()
+    // Canonical dock is 3 groups × 5 slots; the visible column count is configurable.
+    val dockColumns = state.settings.dockColumns.coerceIn(4, 5)
+    val activeDockGroup = if (state.settings.triDockEnabled) state.settings.activeDockGroup.coerceIn(0, 2) else 0
+    val activeDockSlots = remember(state.dockSlots, activeDockGroup, dockColumns) {
+        state.dockSlots.drop(activeDockGroup * 5).take(dockColumns)
+    }
+    val activeDockPackages = remember(activeDockSlots) {
+        activeDockSlots.mapNotNull { it?.packageName }.toSet()
     }
     val suggestedExclude =
         if (state.settings.deduplicateDock) activeDockPackages else emptySet()
-    val suggested = remember(state.apps, suggestedExclude) {
-        AppSearch.suggested(state.apps, suggestedExclude, System.currentTimeMillis(), limit = 5)
+    val suggested = remember(state.apps, state.contextualApps, suggestedExclude) {
+        val contextual = state.contextualApps.filterNot { it.packageName in suggestedExclude }
+        val frecency = AppSearch.suggested(
+            state.apps, suggestedExclude, System.currentTimeMillis(), limit = 5
+        )
+        (contextual + frecency).distinctBy { it.packageName }.take(5)
     }
     val suggestedVisible = state.settings.suggestedRow && !state.isSearching &&
         effectiveCategory == null && suggested.isNotEmpty()
@@ -187,9 +196,13 @@ fun DrawerScreen(
         gridState.scrollToItem(0)
     }
     val focusRequester = remember { FocusRequester() }
+    val keyboardForFocus = LocalSoftwareKeyboardController.current
     LaunchedEffect(autoFocusSearch) {
         if (autoFocusSearch) {
+            // Wait for the drawer field to attach before requesting focus.
+            delay(80)
             runCatching { focusRequester.requestFocus() }
+            keyboardForFocus?.show()
         }
     }
     val coroutineScope = rememberCoroutineScope()
@@ -214,7 +227,7 @@ fun DrawerScreen(
     val dockPackages = remember(state.dockSlots) {
         state.dockSlots.mapNotNull { it?.packageName }.toSet()
     }
-    val dockFull = state.dockSlots.all { it != null }
+    val dockFull = activeDockSlots.size == dockColumns && activeDockSlots.all { it != null }
 
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -235,7 +248,7 @@ fun DrawerScreen(
         }
     }
 
-    Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(modifier = modifier.fillMaxSize(), color = Color.Transparent) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Spacer(Modifier.height(8.dp))
 
