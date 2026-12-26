@@ -226,12 +226,12 @@ private fun HostedWidget(
     // Allocated height, adjustable from the long-press menu (Resize).
     // The selected height is persisted through DataStore and sent to the widget host.
     val resizeFloorDp = minHeight.toFloat()
-    val resizeCeilDp  = info.maxHeight.takeIf { it > 0 }?.toFloat()?.coerceAtLeast(resizeFloorDp) ?: 1200f
+    val resizeCeilDp  = 1200f.coerceAtLeast(resizeFloorDp)
     var heightDp by remember(widgetId) {
-        mutableFloatStateOf(initialHeightDp.coerceIn(minHeight, resizeCeilDp).toFloat())
+        mutableFloatStateOf(initialHeightDp.toFloat().coerceIn(resizeFloorDp, resizeCeilDp))
     }
     LaunchedEffect(initialHeightDp) {
-        heightDp = initialHeightDp.coerceIn(minHeight, resizeCeilDp).toFloat()
+        heightDp = initialHeightDp.toFloat().coerceIn(resizeFloorDp, resizeCeilDp)
     }
     val availableWidthDp = (LocalConfiguration.current.screenWidthDp - 48).coerceAtLeast(110)
     val hostViewState = remember(widgetId) { mutableStateOf<SafeAppWidgetHostView?>(null) }
