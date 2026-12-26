@@ -5,7 +5,6 @@ HSPLdev/aura/launcher/MainActivity;->onNewIntent(Landroid/content/Intent;)V
 HSPLdev/aura/launcher/data/cache/AppIndexCache;->warmAsync(Landroid/content/Context;)V
 HSPLdev/aura/launcher/data/cache/AppDatabase$Companion;->get(Landroid/content/Context;)Ldev/aura/launcher/data/cache/AppDatabase;
 HSPLdev/aura/launcher/data/repository/AppRepository;-><init>(Landroid/content/Context;)V
-HSPLdev/aura/launcher/data/repository/AppRepository;->search(Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 HSPLdev/aura/launcher/data/repository/SettingsRepository;-><init>(Landroid/content/Context;)V
 HSPLdev/aura/launcher/ui/home/AuraViewModel;-><init>(Landroid/app/Application;)V
 HSPLdev/aura/launcher/ui/home/AuraViewModel;->onEvent(Ldev/aura/launcher/ui/home/AuraEvent;)V
@@ -17,10 +16,8 @@ HSPLdev/aura/launcher/ui/util/AppIconLoaderKt;->rememberAppIcon(Ljava/lang/Strin
 HSPLdev/aura/launcher/ui/MainScreenKt;->MainScreen(Ldev/aura/launcher/ui/home/AuraViewModel;Landroidx/compose/runtime/Composer;I)V
 HSPLdev/aura/launcher/ui/home/HomeTabKt;->HomeTab(Ldev/aura/launcher/ui/home/AuraUiState;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)V
 HSPLdev/aura/launcher/ui/drawer/DrawerScreenKt;->DrawerScreen(Ldev/aura/launcher/ui/home/AuraUiState;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)V
-HSPLdev/aura/launcher/ui/navigation/NavigationTabKt;->NavigationTab(Ldev/aura/launcher/ui/navigation/NavigationTab;Lkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;I)V
 HSPLdev/aura/launcher/ui/theme/AuraThemeKt;->AuraTheme(ZLjava/lang/String;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
 HSPLdev/aura/launcher/receiver/PackageChangeReceiver;->onReceive(Landroid/content/Context;Landroid/content/Intent;)V
-HSPLdev/aura/launcher/gesture/GestureHandler;-><init>(Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 Ldev/aura/launcher/AuraApplication;
 Ldev/aura/launcher/MainActivity;
 Ldev/aura/launcher/data/cache/AppDatabase;

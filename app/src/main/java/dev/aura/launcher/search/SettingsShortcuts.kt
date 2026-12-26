@@ -41,16 +41,31 @@ object SettingsShortcuts {
         SettingsShortcut("Home app", "android.settings.HOME_SETTINGS",
             listOf("launcher", "home", "default home")),
         SettingsShortcut("Storage", "android.settings.INTERNAL_STORAGE_SETTINGS",
-            listOf("storage", "space", "memory"))
+            listOf("storage", "space", "memory")),
+        SettingsShortcut("Mobile network", "android.settings.NETWORK_OPERATOR_SETTINGS",
+            listOf("mobile network", "sim", "carrier", "cellular", "mobile data")),
+        SettingsShortcut("Hotspot", "android.settings.TETHER_SETTINGS",
+            listOf("hotspot", "tethering", "share internet")),
+        SettingsShortcut("About phone", "android.settings.DEVICE_INFO_SETTINGS",
+            listOf("about", "device info", "phone info", "model"))
     )
 
-    /** Pages whose title or keywords contain [query]. Short queries match nothing, to keep results quiet. */
+    /**
+     * Pages whose title or keywords contain [query], title matches first.
+     * Both sides are compacted (alphanumerics only) so multi-word queries like
+     * "battery saver" match. Short queries match nothing, to keep results quiet.
+     */
     fun match(query: String): List<SettingsShortcut> {
         val q = AppSearch.normalize(query).filter { it.isLetterOrDigit() }
         if (q.length < 2) return emptyList()
-        return ALL.filter { shortcut ->
-            AppSearch.normalize(shortcut.title).contains(q) ||
-                shortcut.keywords.any { AppSearch.normalize(it).contains(q) }
-        }.take(4)
+        fun compact(text: String) = AppSearch.normalize(text).filter { it.isLetterOrDigit() }
+        return ALL.mapNotNull { shortcut ->
+            val tier = when {
+                compact(shortcut.title).contains(q) -> 0
+                shortcut.keywords.any { compact(it).contains(q) } -> 1
+                else -> return@mapNotNull null
+            }
+            tier to shortcut
+        }.sortedBy { it.first }.take(4).map { it.second }
     }
 }

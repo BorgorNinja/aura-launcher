@@ -27,13 +27,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -413,17 +423,241 @@ private fun SettingsContent(
 
             Spacer(Modifier.height(16.dp))
 
-            // ── SYSTEM ────────────────────────────────────────────────────────
-            SectionHeader("HOME & SEARCH")
+            // ── HOME (handoff §6B.1) ──────────────────────────────────────────
+            SectionHeader("HOME")
+
+            SettingsGroup {
+                SettingsRowToggle(
+                    icon     = Icons.Default.Home,
+                    title    = "Show Home icon labels",
+                    subtitle = "App names under Home icons",
+                    checked  = settings.showHomeLabels,
+                    onToggle = { onEvent(AuraEvent.SetShowHomeLabels(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Widgets,
+                    title    = "−1 Aura Shelf",
+                    subtitle = "Leftmost widget page, left of Home",
+                    checked  = settings.shelfEnabled,
+                    onToggle = { onEvent(AuraEvent.SetShelfEnabled(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Lock,
+                    title    = "Lock Home layout",
+                    subtitle = "Prevent moving or removing Home items",
+                    checked  = settings.lockLayout,
+                    onToggle = { onEvent(AuraEvent.SetLockLayout(it)) }
+                )
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.GridView, null,
+                                 tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text("Home Icon Size", style = MaterialTheme.typography.bodyLarge)
+                            Text("${(settings.homeIconSize * 100).toInt()}%",
+                                 style = MaterialTheme.typography.bodySmall.copy(
+                                     color = MaterialTheme.colorScheme.onSurfaceVariant))
+                        }
+                    }
+                    Slider(
+                        value         = settings.homeIconSize,
+                        onValueChange = { onEvent(AuraEvent.SetHomeIconSize(it)) },
+                        valueRange    = 0.8f..1.3f,
+                        steps         = 9,
+                        modifier      = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // ── AT-A-GLANCE (handoff §6B.2) ───────────────────────────────────
+            SectionHeader("AT-A-GLANCE")
 
             SettingsGroup {
                 SettingsRowToggle(
                     icon     = Icons.Default.Home,
                     title    = "Aura Glance",
                     subtitle = "Time and date at the top of Home",
-                    checked  = state.settings.showGlance,
+                    checked  = settings.showGlance,
                     onToggle = { onEvent(AuraEvent.SetShowGlance(it)) }
                 )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Alarm,
+                    title    = "Next Alarm",
+                    subtitle = "Chip when an alarm is set for the next 24 hours",
+                    checked  = settings.nextAlarm,
+                    onToggle = { onEvent(AuraEvent.SetNextAlarm(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.BatteryFull,
+                    title    = "Battery & Charge ETA",
+                    subtitle = "Battery level and time to full",
+                    checked  = settings.batteryEta,
+                    onToggle = { onEvent(AuraEvent.SetBatteryEta(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.MusicNote,
+                    title    = "Audio Media",
+                    subtitle = "Indicator while audio is playing",
+                    checked  = settings.audioMedia,
+                    onToggle = { onEvent(AuraEvent.SetAudioMedia(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Schedule,
+                    title    = "24-Hour Clock",
+                    subtitle = "Use 24-hour format in Aura Glance",
+                    checked  = settings.use24HourClock,
+                    onToggle = { onEvent(AuraEvent.SetUse24HourClock(it)) }
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // ── DOCK (handoff §6B.3) ──────────────────────────────────────────
+            SectionHeader("DOCK")
+
+            SettingsGroup {
+                SettingsRowToggle(
+                    icon     = Icons.Default.GridView,
+                    title    = "Tri-Dock",
+                    subtitle = "Three Dock groups, swipe between them",
+                    checked  = settings.triDockEnabled,
+                    onToggle = { onEvent(AuraEvent.SetTriDockEnabled(it)) }
+                )
+                SettingsRow(
+                    icon     = Icons.Default.Apps,
+                    title    = "Dock Columns",
+                    subtitle = "${settings.dockColumns} columns",
+                    onClick  = {
+                        onEvent(AuraEvent.SetDockColumns(if (settings.dockColumns >= 5) 4 else 5))
+                    }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Palette,
+                    title    = "Glass Dock Capsule",
+                    subtitle = "Translucent capsule behind the Dock",
+                    checked  = settings.dockGlassCapsule,
+                    onToggle = { onEvent(AuraEvent.SetDockGlassCapsule(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Home,
+                    title    = "Show Dock labels",
+                    subtitle = "App names under Dock icons",
+                    checked  = settings.showDockLabels,
+                    onToggle = { onEvent(AuraEvent.SetShowDockLabels(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Star,
+                    title    = "Smart Vacant Fill",
+                    subtitle = "Suggest an app for empty Dock slots",
+                    checked  = settings.smartVacantFill,
+                    onToggle = { onEvent(AuraEvent.SetSmartVacantFill(it)) }
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // ── APP DRAWER & SEARCH (handoff §6B.4) ──────────────────────────
+            SectionHeader("APP DRAWER & SEARCH")
+
+            SettingsGroup {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Search, null,
+                                 tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text("Drawer Columns", style = MaterialTheme.typography.bodyLarge)
+                            Text("${settings.drawerColumns} columns",
+                                 style = MaterialTheme.typography.bodySmall.copy(
+                                     color = MaterialTheme.colorScheme.onSurfaceVariant))
+                        }
+                    }
+                    Slider(
+                        value         = settings.drawerColumns.toFloat(),
+                        onValueChange = { onEvent(AuraEvent.SetDrawerColumns(it.toInt())) },
+                        valueRange    = 3f..6f,
+                        steps         = 2,
+                        modifier      = Modifier.padding(top = 8.dp)
+                    )
+                }
+                SettingsRowToggle(
+                    icon     = Icons.Default.Star,
+                    title    = "Suggested Apps Row",
+                    subtitle = "Frecency suggestions at the top of the Drawer",
+                    checked  = settings.suggestedRow,
+                    onToggle = { onEvent(AuraEvent.SetSuggestedRow(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Check,
+                    title    = "Deduplicate Dock Apps",
+                    subtitle = "Keep Dock apps out of the suggestion row",
+                    checked  = settings.deduplicateDock,
+                    onToggle = { onEvent(AuraEvent.SetDeduplicateDock(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Apps,
+                    title    = "Category Chips",
+                    subtitle = "Filter chips by app category in the Drawer",
+                    checked  = settings.categoryChips,
+                    onToggle = { onEvent(AuraEvent.SetCategoryChips(it)) }
+                )
+                SettingsRow(
+                    icon     = Icons.Default.Search,
+                    title    = "Search Bar Position",
+                    subtitle = when (settings.searchBarPosition) {
+                        "top" -> "Top of the Drawer"
+                        else  -> "Bottom of the Drawer (thumb reach)"
+                    },
+                    onClick  = {
+                        onEvent(AuraEvent.SetSearchBarPosition(
+                            if (settings.searchBarPosition == "top") "bottom" else "top"))
+                    }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.TouchApp,
+                    title    = "Auto-Open Keyboard",
+                    subtitle = "Focus search when the Drawer opens by swiping up",
+                    checked  = settings.autoOpenKeyboardOnSwipeUp,
+                    onToggle = { onEvent(AuraEvent.SetAutoOpenKeyboardOnSwipeUp(it)) }
+                )
+                SettingsRowToggle(
+                    icon     = Icons.Default.Settings,
+                    title    = "Math & Settings Search",
+                    subtitle = "Inline calculator results and Settings shortcuts",
+                    checked  = settings.mathAndSettingsSearch,
+                    onToggle = { onEvent(AuraEvent.SetMathAndSettingsSearch(it)) }
+                )
+                SettingsRow(
+                    icon     = Icons.Default.DeleteOutline,
+                    title    = "Reset Frecency Stats",
+                    subtitle = "Clear launch counts used for suggestions",
+                    onClick  = { onEvent(AuraEvent.ResetFrecencyStats) }
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // ── SYSTEM ────────────────────────────────────────────────────────
+            SectionHeader("HOME & SEARCH")
+
+            SettingsGroup {
                 SettingsRowToggle(
                     icon     = Icons.Default.Palette,
                     title    = "Wallpaper scrim",

@@ -109,6 +109,31 @@ sealed interface AuraEvent {
     data class SetShowGlance(val value: Boolean)                           : AuraEvent
     data class SetWallpaperScrim(val value: Boolean)                       : AuraEvent
     data class SetSearchShortcuts(val value: Boolean)                      : AuraEvent
+    // Home (handoff §6B.1)
+    data class SetShowHomeLabels(val value: Boolean)                       : AuraEvent
+    data class SetShelfEnabled(val value: Boolean)                         : AuraEvent
+    data class SetLockLayout(val value: Boolean)                           : AuraEvent
+    data class SetHomeIconSize(val value: Float)                           : AuraEvent
+    // At-a-Glance (handoff §6B.2)
+    data class SetNextAlarm(val value: Boolean)                            : AuraEvent
+    data class SetBatteryEta(val value: Boolean)                           : AuraEvent
+    data class SetAudioMedia(val value: Boolean)                           : AuraEvent
+    data class SetUse24HourClock(val value: Boolean)                       : AuraEvent
+    // Dock (handoff §6B.3)
+    data class SetTriDockEnabled(val value: Boolean)                       : AuraEvent
+    data class SetDockColumns(val columns: Int)                            : AuraEvent
+    data class SetDockGlassCapsule(val value: Boolean)                     : AuraEvent
+    data class SetShowDockLabels(val value: Boolean)                       : AuraEvent
+    data class SetSmartVacantFill(val value: Boolean)                      : AuraEvent
+    // App Drawer & Search (handoff §6B.4)
+    data class SetDrawerColumns(val columns: Int)                          : AuraEvent
+    data class SetSuggestedRow(val value: Boolean)                         : AuraEvent
+    data class SetDeduplicateDock(val value: Boolean)                      : AuraEvent
+    data class SetCategoryChips(val value: Boolean)                        : AuraEvent
+    data class SetSearchBarPosition(val position: String)                  : AuraEvent
+    data class SetAutoOpenKeyboardOnSwipeUp(val value: Boolean)            : AuraEvent
+    data class SetMathAndSettingsSearch(val value: Boolean)                : AuraEvent
+    data object ResetFrecencyStats                                         : AuraEvent
 }
 
 // ─── ViewModel ────────────────────────────────────────────────────────────────
@@ -285,6 +310,32 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             is AuraEvent.SetShowGlance      -> viewModelScope.launch { settingsRepo.setShowGlance(event.value) }
             is AuraEvent.SetWallpaperScrim  -> viewModelScope.launch { settingsRepo.setWallpaperScrim(event.value) }
             is AuraEvent.SetSearchShortcuts -> viewModelScope.launch { settingsRepo.setSearchShortcuts(event.value) }
+            // Home (handoff §6B.1)
+            is AuraEvent.SetShowHomeLabels -> viewModelScope.launch { settingsRepo.setShowHomeLabels(event.value) }
+            is AuraEvent.SetShelfEnabled   -> viewModelScope.launch { settingsRepo.setShelfEnabled(event.value) }
+            is AuraEvent.SetLockLayout     -> viewModelScope.launch { settingsRepo.setLockLayout(event.value) }
+            is AuraEvent.SetHomeIconSize   -> viewModelScope.launch { settingsRepo.setHomeIconSize(event.value) }
+            // At-a-Glance (handoff §6B.2)
+            is AuraEvent.SetNextAlarm      -> viewModelScope.launch { settingsRepo.setNextAlarm(event.value) }
+            is AuraEvent.SetBatteryEta     -> viewModelScope.launch { settingsRepo.setBatteryEta(event.value) }
+            is AuraEvent.SetAudioMedia     -> viewModelScope.launch { settingsRepo.setAudioMedia(event.value) }
+            is AuraEvent.SetUse24HourClock -> viewModelScope.launch { settingsRepo.setUse24HourClock(event.value) }
+            // Dock (handoff §6B.3)
+            is AuraEvent.SetTriDockEnabled  -> viewModelScope.launch { settingsRepo.setTriDockEnabled(event.value) }
+            is AuraEvent.SetDockColumns     -> viewModelScope.launch { settingsRepo.setDockColumns(event.columns) }
+            is AuraEvent.SetDockGlassCapsule -> viewModelScope.launch { settingsRepo.setDockGlassCapsule(event.value) }
+            is AuraEvent.SetShowDockLabels  -> viewModelScope.launch { settingsRepo.setShowDockLabels(event.value) }
+            is AuraEvent.SetSmartVacantFill -> viewModelScope.launch { settingsRepo.setSmartVacantFill(event.value) }
+            // App Drawer & Search (handoff §6B.4)
+            is AuraEvent.SetDrawerColumns  -> viewModelScope.launch { settingsRepo.setDrawerColumns(event.columns) }
+            is AuraEvent.SetSuggestedRow   -> viewModelScope.launch { settingsRepo.setSuggestedRow(event.value) }
+            is AuraEvent.SetDeduplicateDock -> viewModelScope.launch { settingsRepo.setDeduplicateDock(event.value) }
+            is AuraEvent.SetCategoryChips  -> viewModelScope.launch { settingsRepo.setCategoryChips(event.value) }
+            is AuraEvent.SetSearchBarPosition -> viewModelScope.launch { settingsRepo.setSearchBarPosition(event.position) }
+            is AuraEvent.SetAutoOpenKeyboardOnSwipeUp -> viewModelScope.launch { settingsRepo.setAutoOpenKeyboardOnSwipeUp(event.value) }
+            is AuraEvent.SetMathAndSettingsSearch -> viewModelScope.launch { settingsRepo.setMathAndSettingsSearch(event.value) }
+            AuraEvent.ResetFrecencyStats ->
+                viewModelScope.launch { appRepo.resetFrecencyStats() }
             is AuraEvent.StartHomeAdd       -> _state.update {
                 it.copy(pendingHomeAdd = event.app, movingHomeIndex = null, selectedTab = NavigationTab.HOME)
             }

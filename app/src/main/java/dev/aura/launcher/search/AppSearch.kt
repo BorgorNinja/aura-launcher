@@ -63,6 +63,115 @@ object AppSearch {
         return ranked.take(limit).map { it.app }
     }
 
+    /** Frecency of a single app, exposed for the drawer's Suggested row. Same decay as [rank]. */
+    fun frecencyScore(app: AppInfo, nowMs: Long): Double = frecency(app, nowMs)
+
+    /**
+     * Top frecency apps for the drawer's deduplicated Suggested row.
+     * Packages in [excludePackages] (the active dock group) are dropped,
+     * duplicates collapse by package, and never-launched apps are excluded
+     * so the row hides itself on a fresh install instead of showing noise.
+     */
+    fun suggested(
+        apps: List<AppInfo>,
+        excludePackages: Set<String>,
+        nowMs: Long,
+        limit: Int = 5
+    ): List<AppInfo> =
+        apps.distinctBy { it.packageName }
+            .filter { it.packageName !in excludePackages && it.launchCount > 0 }
+            .sortedWith(
+                compareByDescending<AppInfo> { frecency(it, nowMs) }
+                    .thenByDescending { it.lastLaunchMs }
+                    .thenBy { it.label.lowercase() }
+            )
+            .take(limit)
+
+    /**
+     * Ranges (in [label] indices) of the characters [query] matched, for highlighting.
+     * Mirrors [tierOf]'s tiers: compact/token prefix, initials, substring, then a
+     * one-edit typo token (highlighted whole). Empty when nothing matches.
+     */
+    fun matchedRanges(query: String, label: String): List<IntRange> {
+        val q = normalize(query).filter { it.isLetterOrDigit() }
+        if (q.isEmpty() || label.isEmpty()) return emptyList()
+
+        // Normalized label plus, per normalized char, its index in [label] (-1 for separators).
+        val norm = StringBuilder()
+        val origIndex = ArrayList<Int>()
+        label.forEachIndexed { index, ch ->
+            val normalized = normalize(ch.toString())
+            if (normalized.isNotEmpty()) {
+                normalized.forEach { nc ->
+                    norm.append(nc)
+                    origIndex += if (nc.isLetterOrDigit()) index else -1
+                }
+            }
+        }
+        val normText = norm.toString()
+        if (normText.none { it.isLetterOrDigit() }) return emptyList()
+
+        // Token spans (start index in normText, token text) and compact (alnum-only) mapping.
+        val tokens = ArrayList<Pair<Int, String>>()
+        val compactNormIdx = ArrayList<Int>()
+        var i = 0
+        while (i < normText.length) {
+            if (normText[i].isLetterOrDigit()) {
+                val start = i
+                while (i < normText.length && normText[i].isLetterOrDigit()) {
+                    compactNormIdx += i
+                    i++
+                }
+                tokens += start to normText.substring(start, i)
+            } else {
+                i++
+            }
+        }
+        val compact = compactNormIdx.joinToString("") { normText[it].toString() }
+
+        val matchedNormIdx: List<Int> = when {
+            compact.startsWith(q) -> compactNormIdx.take(q.length)
+            else -> {
+                val tokenHit = tokens.firstOrNull { it.second.startsWith(q) }
+                val initials = tokens.joinToString("") { it.second.take(1) }
+                val substringAt = compact.indexOf(q)
+                val typoToken = if (q.length >= 4) {
+                    tokens.firstOrNull { it.second.length >= 4 && withinOneEdit(q, it.second) }
+                } else null
+                when {
+                    tokenHit != null -> (tokenHit.first until tokenHit.first + q.length).toList()
+                    q.length >= 2 && initials.startsWith(q) ->
+                        tokens.take(q.length).map { it.first }
+                    substringAt >= 0 ->
+                        compactNormIdx.subList(substringAt, substringAt + q.length)
+                    typoToken != null ->
+                        (typoToken.first until typoToken.first + typoToken.second.length).toList()
+                    else -> emptyList()
+                }
+            }
+        }
+        if (matchedNormIdx.isEmpty()) return emptyList()
+
+        // Map to original indices, drop separators, and coalesce neighbours.
+        val original = matchedNormIdx.mapNotNull { origIndex.getOrNull(it)?.takeIf { idx -> idx >= 0 } }
+            .distinct().sorted()
+        if (original.isEmpty()) return emptyList()
+        val ranges = ArrayList<IntRange>()
+        var start = original[0]
+        var prev = original[0]
+        for (idx in original.drop(1)) {
+            if (idx == prev + 1) {
+                prev = idx
+            } else {
+                ranges += start..prev
+                start = idx
+                prev = idx
+            }
+        }
+        ranges += start..prev
+        return ranges
+    }
+
     /**
      * Builds the per-app index once per app-list instance. The view model replaces
      * the list whenever apps change, so identity is a reliable cache key.

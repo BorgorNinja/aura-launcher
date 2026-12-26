@@ -7,8 +7,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,9 +49,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,20 +63,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.pm.ApplicationInfo
 import dev.aura.launcher.data.model.AppInfo
+import dev.aura.launcher.search.AppSearch
+import dev.aura.launcher.search.Calculator
 import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
 import dev.aura.launcher.ui.util.NotificationDot
 import dev.aura.launcher.ui.util.rememberAppIcon
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.foundation.text.KeyboardOptions
@@ -88,15 +102,71 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Star
 import dev.aura.launcher.data.repository.LauncherShortcut
 
+/**
+ * Drawer with a bottom-anchored search pill (shared position with Home; `top`
+ * when the searchBarPosition setting asks for it), a deduplicated Suggested
+ * row, and an A–Z index with a floating preview bubble.
+ *
+ * Settings wiring (AuraSettings): drawerColumns for the grid, suggestedRow +
+ * deduplicateDock for the Suggested row, categoryChips for the optional
+ * category filter chips, mathAndSettingsSearch for the util/shortcut rows.
+ * [categoryChipsEnabled] is an explicit override OR-ed with the setting.
+ */
 @Composable
 fun DrawerScreen(
     state:   AuraUiState,
     onEvent: (AuraEvent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    categoryChipsEnabled: Boolean = false
 ) {
     val pm          = LocalContext.current.packageManager
-    val displayList = if (state.isSearching) state.searchResults else state.apps
-    val columns     = state.settings.gridColumns
+    val columns     = state.settings.drawerColumns.coerceIn(1, 6)
+    val haptic      = LocalHapticFeedback.current
+    val clipboard   = LocalClipboardManager.current
+
+    // Optional category filter chips, gated by the categoryChips setting
+    // (or the explicit parameter override).
+    val categoryChipsOn = categoryChipsEnabled || state.settings.categoryChips
+    var selectedCategory by remember { mutableStateOf<Int?>(null) }
+    val availableCategories = remember(state.apps, categoryChipsOn) {
+        if (!categoryChipsOn) emptyList()
+        else state.apps.map { it.category }
+            .filter { it != ApplicationInfo.CATEGORY_UNDEFINED }
+            .distinct().sorted()
+    }
+    val effectiveCategory = selectedCategory?.takeIf { it in availableCategories }
+
+    val displayList = when {
+        state.isSearching -> state.searchResults
+        effectiveCategory != null -> state.apps.filter { it.category == effectiveCategory }
+        else -> state.apps
+    }
+
+    // Deduplicated Suggested row: top frecency, excluding the active dock group
+    // (3 groups x 4 slots; group comes from state.settings.activeDockGroup).
+    val activeDockGroup = state.settings.activeDockGroup.coerceIn(0, 2)
+    val activeDockPackages = remember(state.dockSlots, activeDockGroup) {
+        state.dockSlots.drop(activeDockGroup * 4).take(4)
+            .mapNotNull { it?.packageName }.toSet()
+    }
+    val suggestedExclude =
+        if (state.settings.deduplicateDock) activeDockPackages else emptySet()
+    val suggested = remember(state.apps, suggestedExclude) {
+        AppSearch.suggested(state.apps, suggestedExclude, System.currentTimeMillis(), limit = 5)
+    }
+    val suggestedVisible = state.settings.suggestedRow && !state.isSearching &&
+        effectiveCategory == null && suggested.isNotEmpty()
+
+    // Offline unit conversion ("10 km to mi") when the query is not arithmetic.
+    // Calculator.convert is pure Kotlin; computed here so no ViewModel change is needed.
+    val conversionAnswer = remember(state.searchQuery, state.isSearching) {
+        if (state.isSearching && state.calculatorAnswer == null) {
+            Calculator.convert(state.searchQuery)
+        } else null
+    }
+    val utilAnswer = if (state.settings.mathAndSettingsSearch) {
+        state.calculatorAnswer ?: conversionAnswer
+    } else null
 
     val grouped = remember(displayList, state.isSearching) {
         if (state.isSearching) emptyMap()
@@ -106,12 +176,13 @@ fun DrawerScreen(
     }
     val letters        = remember(grouped) { grouped.keys.toList() }
     var scrubLetter by remember { mutableStateOf<Char?>(null) }
+    var boxHeightPx by remember { mutableIntStateOf(0) }
     val gridState      = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
 
-    val letterPositions = remember(grouped) {
+    val letterPositions = remember(grouped, suggestedVisible) {
         buildMap {
-            var pos = 0
+            var pos = if (suggestedVisible) 1 else 0 // one full-span Suggested item sits on top
             grouped.forEach { (letter, apps) ->
                 put(letter, pos)
                 pos += 1 + apps.size
@@ -133,76 +204,72 @@ fun DrawerScreen(
 
     val keyboard = LocalSoftwareKeyboardController.current
 
+    // ImeAction.Go: copy a util answer (math/unit conversion), else launch the #1 result.
+    val onSearchGo: () -> Unit = {
+        keyboard?.hide()
+        val answer = utilAnswer
+        if (answer != null) {
+            clipboard.setText(AnnotatedString(answer))
+        } else {
+            state.searchResults.firstOrNull()?.let { onEvent(AuraEvent.Launch(it.packageName)) }
+        }
+    }
+
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             Spacer(Modifier.height(8.dp))
 
-            OutlinedTextField(
-                value         = state.searchQuery,
-                onValueChange = { onEvent(AuraEvent.Search(it)) },
-                placeholder   = { Text("Search apps\u2026") },
-                leadingIcon   = { Icon(Icons.Default.Search, null) },
-                trailingIcon  = {
-                    if (state.searchQuery.isNotBlank()) {
-                        IconButton(onClick = { onEvent(AuraEvent.ClearSearch) }) {
-                            Icon(Icons.Default.Clear, null)
-                        }
-                    }
-                },
-                singleLine      = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = {
-                    keyboard?.hide()
-                    state.searchResults.firstOrNull()?.let { onEvent(AuraEvent.Launch(it.packageName)) }
-                }),
-                shape      = RoundedCornerShape(50),
-                colors     = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor   = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                    unfocusedBorderColor    = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                ),
+            if (state.settings.searchBarPosition != "bottom") {
+                DrawerSearchField(
+                    query         = state.searchQuery,
+                    onQueryChange = { onEvent(AuraEvent.Search(it)) },
+                    onClear       = { onEvent(AuraEvent.ClearSearch) },
+                    onGo          = onSearchGo,
+                    modifier      = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Box(modifier = Modifier.weight(1f)) {
+                    .weight(1f)
+                    .onSizeChanged { boxHeightPx = it.height }
+            ) {
                 LazyVerticalGrid(
                     columns        = GridCells.Fixed(columns),
                     state          = gridState,
+                    // Bottom-up search: #1 match lands directly above the pill.
+                    reverseLayout  = state.isSearching,
                     contentPadding = PaddingValues(
                         start  = 8.dp,
-                        end    = 28.dp,
+                        end    = if (state.isSearching) 8.dp else 44.dp,
                         top    = 4.dp,
-                        bottom = 80.dp
+                        bottom = 16.dp
                     ),
                     verticalArrangement   = Arrangement.spacedBy(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier              = Modifier.fillMaxSize()
                 ) {
                     if (state.isSearching) {
-                        state.calculatorAnswer?.let { answer ->
+                        // With reverseLayout these first items sit closest to the pill:
+                        // util answer first (Go copies it), then shortcuts, then #1 app.
+                        utilAnswer?.let { answer ->
                             item(
                                 key         = "calculator",
                                 span        = { GridItemSpan(maxLineSpan) },
                                 contentType = "calculator"
                             ) {
-                                Text(
-                                    text     = "= $answer",
-                                    style    = MaterialTheme.typography.headlineSmall,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                                )
+                                CalculatorRow(answer = answer) {
+                                    clipboard.setText(AnnotatedString(answer))
+                                }
                             }
                         }
-                        state.shortcutResults.forEach { shortcut ->
+                        if (state.settings.mathAndSettingsSearch) state.shortcutResults.forEach { shortcut ->
                             item(
                                 key         = "shortcut_${shortcut.action}",
                                 span        = { GridItemSpan(maxLineSpan) },
                                 contentType = "shortcut"
                             ) {
-                                ShortcutRow(shortcut)
+                                ShortcutRow(shortcut, state.searchQuery)
                             }
                         }
                         state.launcherShortcuts.forEach { shortcut ->
@@ -229,10 +296,65 @@ fun DrawerScreen(
                                 onAppInfo   = { onEvent(AuraEvent.ShowAppInfo(app.packageName)) },
                                 onAddToDock = { onEvent(AuraEvent.StartDockAdd(app)) },
                                 onAddToHome = { onEvent(AuraEvent.StartHomeAdd(app)) },
-                                hasNotification = app.packageName in state.notifiedPackages
+                                hasNotification = app.packageName in state.notifiedPackages,
+                                highlightQuery = state.searchQuery,
+                                isTopResult = app.packageName == state.searchResults.firstOrNull()?.packageName
                             )
                         }
                     } else {
+                        if (suggestedVisible) {
+                            item(
+                                key         = "suggested",
+                                span        = { GridItemSpan(maxLineSpan) },
+                                contentType = "suggested"
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text  = "Suggested",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                color      = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text  = "On-device frecency",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        suggested.forEach { app ->
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                AppGridItem(
+                                                    app         = app,
+                                                    pm          = pm,
+                                                    inDock      = app.packageName in dockPackages,
+                                                    dockFull    = dockFull,
+                                                    onClick     = { onEvent(AuraEvent.Launch(app.packageName)) },
+                                                    onUninstall = { onEvent(AuraEvent.Uninstall(app.packageName)) },
+                                                    onAppInfo   = { onEvent(AuraEvent.ShowAppInfo(app.packageName)) },
+                                                    onAddToDock = { onEvent(AuraEvent.StartDockAdd(app)) },
+                                                    onAddToHome = { onEvent(AuraEvent.StartHomeAdd(app)) },
+                                                    hasNotification = app.packageName in state.notifiedPackages
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         grouped.forEach { (letter, apps) ->
                             item(
                                 key  = "header_$letter",
@@ -274,61 +396,71 @@ fun DrawerScreen(
                     }
                 }
 
-                // Preview bubble while the index is dragged.
+                // Floating preview bubble tracking the scrubbed letter (tap or drag).
                 scrubLetter?.let { letter ->
+                    val scrubIndex = letters.indexOf(letter)
+                    val bubbleShiftPx = if (scrubIndex >= 0 && boxHeightPx > 0) {
+                        ((scrubIndex + 0.5f) / letters.size - 0.5f) * boxHeightPx
+                    } else 0f
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 40.dp)
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(end = 48.dp)
+                            .graphicsLayer { translationY = bubbleShiftPx }
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.primary)
                     ) {
                         Text(
                             text  = letter.toString(),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }
 
-                // Alphabetical index bar
+                // Alphabetical index bar: one unified tap+drag gesture per scrub,
+                // TextHandleMove haptic detents as the letter changes, and the
+                // previous scroll cancelled so scrubbing never queues stale jumps.
                 if (!state.isSearching && letters.isNotEmpty()) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
-                            .width(24.dp)
+                            .width(36.dp)
                             .padding(vertical = 8.dp)
-                            .pointerInput(letterPositions) {
-                                detectVerticalDragGestures(
-                                    onDragStart = { offset ->
-                                        val fraction = (offset.y / size.height).coerceIn(0f, 1f)
-                                        val idx = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                                        val pos = letterPositions[letters[idx]] ?: return@detectVerticalDragGestures
-                                        scrubLetter = letters[idx]
-                                        coroutineScope.launch { gridState.scrollToItem(pos) }
-                                    },
-                                    onVerticalDrag = { change, _ ->
-                                        val fraction = (change.position.y / size.height).coerceIn(0f, 1f)
-                                        val idx = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                                        val pos = letterPositions[letters[idx]] ?: return@detectVerticalDragGestures
-                                        scrubLetter = letters[idx]
-                                        coroutineScope.launch { gridState.scrollToItem(pos) }
-                                    },
-                                    onDragEnd = { scrubLetter = null },
-                                    onDragCancel = { scrubLetter = null }
-                                )
-                            }
-                            .pointerInput(letterPositions) {
-                                detectTapGestures { offset ->
-                                    val fraction = (offset.y / size.height).coerceIn(0f, 1f)
-                                    val idx = (fraction * letters.size)
-                                        .toInt()
+                            .pointerInput(letters, letterPositions) {
+                                var scrollJob: Job? = null
+                                fun letterAt(y: Float): Char? {
+                                    if (size.height <= 0 || letters.isEmpty()) return null
+                                    val fraction = (y / size.height).coerceIn(0f, 1f)
+                                    val idx = (fraction * letters.size).toInt()
                                         .coerceIn(0, letters.lastIndex)
-                                    val pos = letterPositions[letters[idx]] ?: return@detectTapGestures
-                                    coroutineScope.launch { gridState.scrollToItem(pos) }
+                                    return letters[idx]
+                                }
+                                fun goTo(letter: Char) {
+                                    val pos = letterPositions[letter] ?: return
+                                    if (scrubLetter != letter) {
+                                        scrubLetter = letter
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    scrollJob?.cancel()
+                                    scrollJob = coroutineScope.launch { gridState.scrollToItem(pos) }
+                                }
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    letterAt(down.position.y)?.let(::goTo)
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: break
+                                        if (!change.pressed) break
+                                        change.consume()
+                                        letterAt(change.position.y)?.let(::goTo)
+                                    }
+                                    scrubLetter = null
                                 }
                             },
                         verticalArrangement   = Arrangement.SpaceEvenly,
@@ -351,6 +483,117 @@ fun DrawerScreen(
                     }
                 }
             }
+
+            // Optional category chips (only when the categoryChips setting is on).
+            if (categoryChipsOn && !state.isSearching && availableCategories.isNotEmpty()) {
+                CategoryChipsRow(
+                    categories = availableCategories,
+                    selected = effectiveCategory,
+                    onSelect = { selectedCategory = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                )
+            }
+
+            // Unified bottom-anchored search pill (same position as Home).
+            if (state.settings.searchBarPosition == "bottom") {
+                DrawerSearchField(
+                    query         = state.searchQuery,
+                    onQueryChange = { onEvent(AuraEvent.Search(it)) },
+                    onClear       = { onEvent(AuraEvent.ClearSearch) },
+                    onGo          = onSearchGo,
+                    modifier      = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+/** The drawer's search pill, placed top or bottom per the searchBarPosition setting. */
+@Composable
+private fun DrawerSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+    onGo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value         = query,
+        onValueChange = onQueryChange,
+        placeholder   = { Text("Search apps & shortcuts\u2026") },
+        leadingIcon   = { Icon(Icons.Default.Search, null) },
+        trailingIcon  = {
+            if (query.isNotBlank()) {
+                IconButton(onClick = onClear) {
+                    Icon(Icons.Default.Clear, null)
+                }
+            }
+        },
+        singleLine      = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { onGo() }),
+        shape      = RoundedCornerShape(50),
+        colors     = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor   = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+            unfocusedBorderColor    = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+        ),
+        modifier = modifier
+    )
+}
+
+/** Category filter chips shown when the categoryChips setting is on. */
+@Composable
+private fun CategoryChipsRow(
+    categories: List<Int>,
+    selected: Int?,
+    onSelect: (Int?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    fun labelFor(category: Int): String = when (category) {
+        ApplicationInfo.CATEGORY_GAME -> "Games"
+        ApplicationInfo.CATEGORY_AUDIO -> "Audio"
+        ApplicationInfo.CATEGORY_VIDEO -> "Video"
+        ApplicationInfo.CATEGORY_IMAGE -> "Images"
+        ApplicationInfo.CATEGORY_SOCIAL -> "Social"
+        ApplicationInfo.CATEGORY_NEWS -> "News"
+        ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Productivity"
+        ApplicationInfo.CATEGORY_ACCESSIBILITY -> "Accessibility"
+        else -> "Other"
+    }
+
+    @Composable
+    fun Chip(text: String, isSelected: Boolean, onClick: () -> Unit) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = if (isSelected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                           else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clickable(onClick = onClick)
+        ) {
+            Text(
+                text  = text,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+    ) {
+        Chip("All", selected == null) { onSelect(null) }
+        categories.forEach { category ->
+            Chip(labelFor(category), selected == category) { onSelect(category) }
         }
     }
 }
@@ -369,11 +612,32 @@ fun AppGridItem(
     onAppInfo:   () -> Unit,
     onAddToDock: () -> Unit,
     onAddToHome: () -> Unit,
-    hasNotification: Boolean = false
+    hasNotification: Boolean = false,
+    highlightQuery: String = "",
+    isTopResult: Boolean = false
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val icon: ImageBitmap? = rememberAppIcon(app.packageName, pm)
     val haptic = LocalHapticFeedback.current
+
+    // Matched-character highlighting while searching (primary + extra bold).
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val labelText = remember(app.label, highlightQuery, primaryColor) {
+        if (highlightQuery.isBlank()) {
+            AnnotatedString(app.label)
+        } else {
+            buildAnnotatedString {
+                append(app.label)
+                AppSearch.matchedRanges(highlightQuery, app.label).forEach { range ->
+                    addStyle(
+                        SpanStyle(color = primaryColor, fontWeight = FontWeight.ExtraBold),
+                        start = range.first,
+                        end = (range.last + 1).coerceAtMost(app.label.length)
+                    )
+                }
+            }
+        }
+    }
 
     // Scale-down feedback on press — gives tactile confirmation before the menu appears.
     val interactionSource = remember { MutableInteractionSource() }
@@ -423,12 +687,23 @@ fun AppGridItem(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text      = app.label,
+                text      = labelText,
                 style     = MaterialTheme.typography.labelSmall,
                 maxLines  = 2,
                 overflow  = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
+            if (isTopResult) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text  = "\u21B5 Open",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize   = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color      = MaterialTheme.colorScheme.primary
+                    )
+                )
+            }
         }
 
         DropdownMenu(
@@ -467,19 +742,68 @@ fun AppGridItem(
     }
 }
 
+/** Shared pill styling for full-width search-result rows (util, settings, app shortcuts). */
 @Composable
-private fun ShortcutRow(shortcut: SettingsShortcut) {
-    val context = LocalContext.current
+private fun Modifier.searchResultRow(onClick: () -> Unit): Modifier =
+    fillMaxWidth()
+        .clip(RoundedCornerShape(20.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+        .clickable(onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 14.dp)
+
+@Composable
+private fun CalculatorRow(answer: String, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { launchSettingsShortcut(context, shortcut.action) }
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+        modifier = Modifier.searchResultRow(onClick)
+    ) {
+        Text(
+            text  = "= $answer",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                color      = MaterialTheme.colorScheme.primary
+            ),
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text  = "\u21B5 Copy",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                color      = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        )
+    }
+}
+
+@Composable
+private fun ShortcutRow(shortcut: SettingsShortcut, query: String = "") {
+    val context = LocalContext.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val titleText = remember(shortcut.title, query, primaryColor) {
+        val title = "Open ${shortcut.title}"
+        if (query.isBlank()) {
+            AnnotatedString(title)
+        } else {
+            buildAnnotatedString {
+                append(title)
+                // Title starts after "Open " (5 chars); highlight the matched part of the title.
+                AppSearch.matchedRanges(query, shortcut.title).forEach { range ->
+                    addStyle(
+                        SpanStyle(color = primaryColor, fontWeight = FontWeight.ExtraBold),
+                        start = range.first + 5,
+                        end = (range.last + 1 + 5).coerceAtMost(title.length)
+                    )
+                }
+            }
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.searchResultRow { launchSettingsShortcut(context, shortcut.action) }
     ) {
         Icon(Icons.Default.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(12.dp))
-        Text("Open ${shortcut.title}", style = MaterialTheme.typography.bodyLarge)
+        Text(titleText, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -494,10 +818,7 @@ private fun launchSettingsShortcut(context: Context, action: String) {
 private fun LauncherShortcutRow(shortcut: LauncherShortcut, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+        modifier = Modifier.searchResultRow(onClick)
     ) {
         Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(12.dp))

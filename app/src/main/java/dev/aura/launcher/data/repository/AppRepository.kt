@@ -21,6 +21,9 @@ class AppRepository(context: Context) {
 
     fun byCategory(cat: Int): Flow<List<AppInfo>> = dao.byCategory(cat)
 
+    /** Zero launchCount/lastLaunchMs for every indexed app (frecency reset). */
+    suspend fun resetFrecencyStats() = dao.resetFrecency()
+
     suspend fun iconFor(packageName: String): Drawable? =
         withContext(Dispatchers.IO) {
             runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
