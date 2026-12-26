@@ -461,7 +461,7 @@ private fun AuraGlance(settings: AuraSettings) {
         batteryStatus == BatteryManager.BATTERY_STATUS_FULL
     // Charge ETA while charging (runCatching keeps older/OEM builds safe).
     val chargeEta = remember(now, charging) {
-        if (!charging) null else runCatching {
+        if (!charging || android.os.Build.VERSION.SDK_INT < 28) null else runCatching {
             context.getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining()
         }.getOrNull()?.takeIf { it > 0 }?.let { ms ->
             val totalMin = ms / 60_000L
