@@ -206,29 +206,16 @@ private fun HostedWidget(
     var showRemoveDialog by remember { mutableStateOf(false) }
     val minHeight = info.minHeight.coerceIn(80, 400)
 
-    // Allocated height, adjustable from the long-press menu (Resize). The
-    // provider is told the real size via updateAppWidgetSize below instead
-    // of being left at its minimum. Per-widget size persistence needs a
-    // ViewModel/settings dep (session-only for now, keyed by widget id).
+    // Allocated height, adjustable from the long-press menu (Resize).
+    // Per-widget size persistence needs a ViewModel/settings dep
+    // (session-only for now, keyed by widget id).
     val resizeFloorDp = minHeight.toFloat()
     val resizeCeilDp  = 400f.coerceAtLeast(resizeFloorDp)
     var heightDp by remember(widgetId) { mutableFloatStateOf(minHeight.toFloat()) }
-    val availableWidthDp = (LocalConfiguration.current.screenWidthDp - 48).coerceAtLeast(110)
-    LaunchedEffect(widgetId, heightDp, availableWidthDp) {
-        // updateAppWidgetSize exists from API 31; below it the local height
-        // still applies. Tells the provider the card's real allocated size.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching {
-                AppWidgetManager.getInstance(context).updateAppWidgetSize(
-                    intArrayOf(widgetId),
-                    info.minWidth.coerceIn(110, availableWidthDp),
-                    heightDp.toInt(),
-                    availableWidthDp,
-                    heightDp.toInt()
-                )
-            }
-        }
-    }
+    // Note: there is no AppWidgetManager.updateAppWidgetSize API — provider
+    // sizing happens through the host view's size options on bind/launcher
+    // resize (see WidgetHost), so the Resize menu only adjusts the local
+    // card height (heightDp below), clamped to the provider's range.
 
     if (createFailed) {
         WidgetErrorCard(onRemove = onRemove)
