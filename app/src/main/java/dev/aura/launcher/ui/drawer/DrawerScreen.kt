@@ -84,6 +84,9 @@ import androidx.compose.material.icons.filled.Settings
 import android.content.Context
 import android.content.Intent
 import dev.aura.launcher.search.SettingsShortcut
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Star
+import dev.aura.launcher.data.repository.LauncherShortcut
 
 @Composable
 fun DrawerScreen(
@@ -102,6 +105,7 @@ fun DrawerScreen(
             .toSortedMap()
     }
     val letters        = remember(grouped) { grouped.keys.toList() }
+    var scrubLetter by remember { mutableStateOf<Char?>(null) }
     val gridState      = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
 
@@ -201,6 +205,15 @@ fun DrawerScreen(
                                 ShortcutRow(shortcut)
                             }
                         }
+                        state.launcherShortcuts.forEach { shortcut ->
+                            item(
+                                key         = "launcher_${shortcut.packageName}_${shortcut.id}",
+                                span        = { GridItemSpan(maxLineSpan) },
+                                contentType = "launcher_shortcut"
+                            ) {
+                                LauncherShortcutRow(shortcut) { onEvent(AuraEvent.LaunchShortcut(shortcut)) }
+                            }
+                        }
                         items(
                             items       = displayList,
                             key         = { it.packageName },
@@ -261,6 +274,25 @@ fun DrawerScreen(
                     }
                 }
 
+                // Preview bubble while the index is dragged.
+                scrubLetter?.let { letter ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 40.dp)
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Text(
+                            text  = letter.toString(),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+
                 // Alphabetical index bar
                 if (!state.isSearching && letters.isNotEmpty()) {
                     Column(
@@ -275,14 +307,18 @@ fun DrawerScreen(
                                         val fraction = (offset.y / size.height).coerceIn(0f, 1f)
                                         val idx = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
                                         val pos = letterPositions[letters[idx]] ?: return@detectVerticalDragGestures
+                                        scrubLetter = letters[idx]
                                         coroutineScope.launch { gridState.scrollToItem(pos) }
                                     },
                                     onVerticalDrag = { change, _ ->
                                         val fraction = (change.position.y / size.height).coerceIn(0f, 1f)
                                         val idx = (fraction * letters.size).toInt().coerceIn(0, letters.lastIndex)
                                         val pos = letterPositions[letters[idx]] ?: return@detectVerticalDragGestures
+                                        scrubLetter = letters[idx]
                                         coroutineScope.launch { gridState.scrollToItem(pos) }
-                                    }
+                                    },
+                                    onDragEnd = { scrubLetter = null },
+                                    onDragCancel = { scrubLetter = null }
                                 )
                             }
                             .pointerInput(letterPositions) {
@@ -451,5 +487,20 @@ private fun ShortcutRow(shortcut: SettingsShortcut) {
 private fun launchSettingsShortcut(context: Context, action: String) {
     runCatching {
         context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@Composable
+private fun LauncherShortcutRow(shortcut: LauncherShortcut, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Text(shortcut.label, style = MaterialTheme.typography.bodyLarge)
     }
 }

@@ -31,6 +31,8 @@ import kotlinx.coroutines.launch
 import dev.aura.launcher.data.model.HomeCell
 import dev.aura.launcher.search.SettingsShortcut
 import dev.aura.launcher.search.SettingsShortcuts
+import dev.aura.launcher.data.repository.LauncherShortcut
+import dev.aura.launcher.data.repository.ShortcutRepository
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
@@ -47,6 +49,8 @@ data class AuraUiState(
     val calculatorAnswer: String?        = null,
     // Settings pages that match the query, shown as shortcut rows.
     val shortcutResults: List<SettingsShortcut> = emptyList(),
+    // App shortcuts matching the query, from LauncherApps (empty unless this app is the default Home).
+    val launcherShortcuts: List<LauncherShortcut> = emptyList(),
     val isSearching:    Boolean          = false,
     val settings:       AuraSettings     = AuraSettings(),
     val widgetIds:      List<Int>        = emptyList(),
@@ -101,12 +105,18 @@ sealed interface AuraEvent {
     data class RemoveHomeCell(val index: Int)                              : AuraEvent
     data class RemoveFromFolder(val index: Int, val packageName: String)   : AuraEvent
     data object CancelHomeEdit                                             : AuraEvent
+    data class LaunchShortcut(val shortcut: LauncherShortcut)              : AuraEvent
+    data class SetShowGlance(val value: Boolean)                           : AuraEvent
+    data class SetWallpaperScrim(val value: Boolean)                       : AuraEvent
+    data class SetSearchShortcuts(val value: Boolean)                      : AuraEvent
 }
 
 // ─── ViewModel ────────────────────────────────────────────────────────────────
 
 @OptIn(FlowPreview::class)
 class AuraViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val shortcutRepo = ShortcutRepository(app)
 
     private val appRepo      = AppRepository(app)
     private val settingsRepo = SettingsRepository(app)
@@ -207,12 +217,25 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settingsRepo.setHomeCells(updated) }
     }
 
+    /** Refreshes app shortcut results for [query]. Results that arrive after the query has changed are dropped. */
+    private fun refreshLauncherShortcuts(query: String) {
+        if (query.isBlank() || !_state.value.settings.searchShortcuts) {
+            _state.update { it.copy(launcherShortcuts = emptyList()) }
+            return
+        }
+        viewModelScope.launch {
+            val found = shortcutRepo.search(query)
+            _state.update { st -> if (st.searchQuery == query) st.copy(launcherShortcuts = found) else st }
+        }
+    }
+
     /**
      * Updates the query and its results together. Ranking runs here, on the main
      * thread, against the in-memory app list. It is fast enough that a debounce
      * would only add lag.
      */
     private fun updateSearch(query: String) {
+        refreshLauncherShortcuts(query)
         _state.update { s ->
             if (query.isBlank()) {
                 s.copy(searchQuery = query, isSearching = false,
@@ -223,7 +246,7 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
                     isSearching = true,
                     searchResults = AppSearch.rank(query, s.apps, System.currentTimeMillis()),
                     calculatorAnswer = Calculator.evaluate(query)?.let { Calculator.format(it) },
-                    shortcutResults = SettingsShortcuts.match(query)
+                    shortcutResults = if (s.settings.searchShortcuts) SettingsShortcuts.match(query) else emptyList()
                 )
             }
         }
@@ -258,6 +281,10 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             is AuraEvent.SetSwipeDownAction -> viewModelScope.launch { settingsRepo.setSwipeDownAction(event.action) }
             is AuraEvent.SetDoubleTapAction -> viewModelScope.launch { settingsRepo.setDoubleTapAction(event.action) }
             is AuraEvent.SetColorTheme      -> viewModelScope.launch { settingsRepo.setColorTheme(event.theme) }
+            is AuraEvent.LaunchShortcut     -> shortcutRepo.start(event.shortcut)
+            is AuraEvent.SetShowGlance      -> viewModelScope.launch { settingsRepo.setShowGlance(event.value) }
+            is AuraEvent.SetWallpaperScrim  -> viewModelScope.launch { settingsRepo.setWallpaperScrim(event.value) }
+            is AuraEvent.SetSearchShortcuts -> viewModelScope.launch { settingsRepo.setSearchShortcuts(event.value) }
             is AuraEvent.StartHomeAdd       -> _state.update {
                 it.copy(pendingHomeAdd = event.app, movingHomeIndex = null, selectedTab = NavigationTab.HOME)
             }

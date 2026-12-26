@@ -248,7 +248,9 @@ fun MainScreen(
                     enabled     = !settingsOpen
                 )
         ) {
-            WallpaperScrim(light = lightWallpaper, modifier = Modifier.fillMaxSize())
+            if (state.settings.wallpaperScrim) {
+                WallpaperScrim(light = lightWallpaper, modifier = Modifier.fillMaxSize())
+            }
 
             // Layer 0: widget shelf and Home. Home recedes as the drawer rises.
             HorizontalPager(

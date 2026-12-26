@@ -167,8 +167,10 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Aura Glance: time and date, top left.
-            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                AuraGlance()
+            if (state.settings.showGlance) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    AuraGlance()
+                }
             }
 
             if (inPlacementMode) {
