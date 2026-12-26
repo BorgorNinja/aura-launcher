@@ -12,6 +12,9 @@ import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -21,6 +24,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import dev.aura.launcher.ui.animation.LauncherAnimations
+import dev.aura.launcher.ui.animation.LocalAuraAnimatedVisibilityScope
+import dev.aura.launcher.ui.animation.auraSearchSharedBounds
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -145,7 +150,11 @@ fun executeGestureAction(context: Context, action: String) {
 // ─── HomeTab ──────────────────────────────────────────────────────────────────
 
 @Composable
-fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
+fun HomeTab(
+    state: AuraUiState,
+    onEvent: (AuraEvent) -> Unit,
+    searchPillVisible: Boolean = state.selectedTab != NavigationTab.APPS
+) {
     val context         = LocalContext.current
     val settings        = state.settings
     var showHomeMenu by remember { mutableStateOf(false) }
@@ -268,10 +277,18 @@ fun HomeTab(state: AuraUiState, onEvent: (AuraEvent) -> Unit) {
             // must happen in DrawerScreen where the field lives (cross-file dependency).
             if (!inPlacementMode) {
                 Spacer(Modifier.height(12.dp))
-                SearchPill(
-                    onClick  = { onEvent(AuraEvent.SelectTab(NavigationTab.APPS)) },
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
+                AnimatedVisibility(
+                    visible = searchPillVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    CompositionLocalProvider(LocalAuraAnimatedVisibilityScope provides this) {
+                        SearchPill(
+                            onClick  = { onEvent(AuraEvent.SelectTab(NavigationTab.APPS)) },
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -378,7 +395,7 @@ private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
     GlassSurface(
         onClick  = onClick,
         shape    = RoundedCornerShape(50),
-        modifier = modifier.fillMaxWidth().height(52.dp)
+        modifier = modifier.fillMaxWidth().height(52.dp).auraSearchSharedBounds()
     ) {
         Row(
             verticalAlignment     = Alignment.CenterVertically,

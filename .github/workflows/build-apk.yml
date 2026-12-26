@@ -77,7 +77,7 @@ jobs:
       # Compile the opt-in full flavor too. The public build alone cannot catch
       # source-set or manifest errors in updater, media-session, and listener code.
       - name: Build full flavor and lint
-        run: ./gradlew assembleFullDebug lintFullDebug --continue
+        run: ./gradlew assembleFullDebug lintFullDebug :baselineprofile:assemble --continue
 
       # Play Protect guard: fail the build if a public APK regains special-access
       # permissions or the updater / hidden-API code. Checks the merged manifest

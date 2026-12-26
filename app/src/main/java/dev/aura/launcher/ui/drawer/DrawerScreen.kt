@@ -82,6 +82,7 @@ import android.content.pm.ApplicationInfo
 import dev.aura.launcher.data.model.AppInfo
 import dev.aura.launcher.search.AppSearch
 import dev.aura.launcher.search.Calculator
+import dev.aura.launcher.ui.animation.auraSearchSharedBounds
 import dev.aura.launcher.ui.home.AuraEvent
 import dev.aura.launcher.ui.home.AuraUiState
 import dev.aura.launcher.ui.util.NotificationDot
@@ -545,6 +546,7 @@ fun DrawerScreen(
                         .fillMaxWidth()
                         .imePadding()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .auraSearchSharedBounds()
                 )
             }
         }
