@@ -40,7 +40,8 @@ import dev.aura.launcher.data.repository.ShortcutRepository
 data class AuraUiState(
     val selectedTab:    NavigationTab    = NavigationTab.HOME,
     val apps:           List<AppInfo>    = emptyList(),
-    // 12 slots (3 groups × 4), null = vacant
+    val contextualApps:  List<AppInfo>    = emptyList(),
+    // 15 canonical slots (3 groups × 5), null = vacant
     val dockSlots:      List<AppInfo?>   = List(15) { null },
     val pendingDockAdd: AppInfo?         = null,
     val searchQuery:    String           = "",
@@ -91,9 +92,9 @@ sealed interface AuraEvent {
     data class SetColorTheme(val theme: String)         : AuraEvent
     // Dock management
     data class StartDockAdd(val app: AppInfo)           : AuraEvent
-    /** slotIndex 0..3 relative to the active group */
+    /** slotIndex 0..4 relative to the active group */
     data class PlaceDockApp(val slotIndex: Int)         : AuraEvent
-    /** absIndex 0..11 absolute across all groups */
+    /** absIndex 0..14 absolute across all groups */
     data class RemoveFromDock(val absIndex: Int)        : AuraEvent
     /** delta: +1 = advance to next group (swipe left), -1 = go to prev (swipe right) */
     data class RotateDockGroup(val delta: Int)          : AuraEvent
@@ -158,6 +159,10 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
     val sideEffects: SharedFlow<SideEffect> = _sideEffects.asSharedFlow()
 
     init {
+        appRepo.contextualApps.onEach { list ->
+            _state.update { it.copy(contextualApps = list) }
+        }.launchIn(viewModelScope)
+
         appRepo.allApps.onEach { list ->
             _state.update { s ->
                 val next = s.copy(apps = list)
@@ -172,7 +177,7 @@ class AuraViewModel(app: Application) : AndroidViewModel(app) {
             }
         }.launchIn(viewModelScope)
 
-        // Combine 12 dock slots with app list to produce AppInfo? for each slot
+        // Combine the 15 canonical dock slots with the app list to produce AppInfo? for each slot
         combine(appRepo.allApps, settingsRepo.dockSlots) { apps, pkgSlots ->
             val map = apps.associateBy { it.packageName }
             pkgSlots.map { pkg -> if (pkg == null) null else map[pkg] }

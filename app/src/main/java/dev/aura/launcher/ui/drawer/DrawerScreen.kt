@@ -161,8 +161,12 @@ fun DrawerScreen(
     }
     val suggestedExclude =
         if (state.settings.deduplicateDock) activeDockPackages else emptySet()
-    val suggested = remember(state.apps, suggestedExclude) {
-        AppSearch.suggested(state.apps, suggestedExclude, System.currentTimeMillis(), limit = 5)
+    val suggested = remember(state.apps, state.contextualApps, suggestedExclude) {
+        val contextual = state.contextualApps.filterNot { it.packageName in suggestedExclude }
+        val frecency = AppSearch.suggested(
+            state.apps, suggestedExclude, System.currentTimeMillis(), limit = 5
+        )
+        (contextual + frecency).distinctBy { it.packageName }.take(5)
     }
     val suggestedVisible = state.settings.suggestedRow && !state.isSearching &&
         effectiveCategory == null && suggested.isNotEmpty()

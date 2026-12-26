@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import dev.aura.launcher.data.model.AppInfo
+import dev.aura.launcher.data.model.AppContextUsage
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -58,7 +59,36 @@ interface AppDao {
     """)
     suspend fun recordLaunch(pkg: String, nowMs: Long = System.currentTimeMillis())
 
-    /** Zero all frecency stats (Settings > App Drawer & Search > Reset Frecency Stats). */
+    @Query("""
+        SELECT app_index.* FROM app_index
+        INNER JOIN app_context_usage
+            ON app_index.packageName = app_context_usage.packageName
+        WHERE app_context_usage.bucket = :bucket
+        ORDER BY app_context_usage.launchCount DESC, app_context_usage.lastLaunchMs DESC
+        LIMIT :limit
+    """)
+    fun contextualApps(bucket: String, limit: Int = 5): Flow<List<AppInfo>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertContextUsage(row: AppContextUsage)
+
+    @Query("""
+        UPDATE app_context_usage
+        SET launchCount = launchCount + 1, lastLaunchMs = :nowMs
+        WHERE packageName = :pkg AND bucket = :bucket
+    """)
+    suspend fun incrementContextUsage(pkg: String, bucket: String, nowMs: Long)
+
+    @Transaction
+    suspend fun recordContextLaunch(pkg: String, bucket: String, nowMs: Long = System.currentTimeMillis()) {
+        insertContextUsage(AppContextUsage(pkg, bucket, 0, 0L))
+        incrementContextUsage(pkg, bucket, nowMs)
+    }
+
+    /** Zero all frecency and context-history stats from the Settings reset action. */
     @Query("UPDATE app_index SET launchCount = 0, lastLaunchMs = 0")
     suspend fun resetFrecency()
+
+    @Query("DELETE FROM app_context_usage")
+    suspend fun clearContextHistory()
 }

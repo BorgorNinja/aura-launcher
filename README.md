@@ -49,7 +49,7 @@ The GitHub Actions build compiles both debug flavors and runs lint for both. A s
 
 - **UI:** Jetpack Compose, Material 3, Activity Compose
 - **State:** ViewModel, StateFlow and SharedFlow
-- **Local persistence:** Room for the installed-app index; DataStore Preferences for launcher settings, Home layout, dock slots and widget layout
+- **Local persistence:** Room for the installed-app index and time/audio context buckets (explicit 1→2 migration); DataStore Preferences for launcher settings, Home layout, dock slots and widget layout
 - **Platform APIs:** PackageManager/LauncherApps, AppWidgetHost, RoleManager, MediaSessionManager and public Android intents
 - **Performance:** density-aware icon caching, lazy drawer content and Baseline Profile support
 
@@ -57,7 +57,7 @@ The GitHub Actions build compiles both debug flavors and runs lint for both. A s
 
 - The `public` flavor does not declare `INTERNET`, `REQUEST_INSTALL_PACKAGES`, Accessibility Service or Notification Listener components.
 - The `full` flavor adds internet access for its updater and includes optional special-access features.
-- Search ranking and calculator/unit conversion run locally.
+- Search ranking, calculator/unit conversion, and time-of-day/headset-aware suggestions run locally.
 - The notification summary exposes a count of active notifications only; notification text and titles are not saved.
 - App lists, widget order, dock positions and launcher settings are stored on-device.
 
